@@ -14,11 +14,18 @@
 | DEC-008 | Design Freeze Gate | Hoàn tất Design & Edge Case Audit (`UI-003`), đặt trạng thái đóng băng thiết kế tại `AWAITING_OWNER_APPROVAL` cho đến khi Product Owner phê duyệt trực tiếp. | Kiểm toán UI-003 |
 | DEC-009 | Visual Refinement (v1.2.0) | Nâng cấp Art Direction từ *Monolith — Pure Utility* thành **Monolith Refined — Soft Precision**: nền zinc `#141416`–`#27272B`, border `#303035`/`#737373`/`#E4E4E7`, text `#E4E4E7`/`#A1A1AA`/`#92929C`/`#5C5C66`, radius `4–12px`, typography mềm mại ít uppercase và transition `80–180ms`. | Product Owner / UI-004 |
 
-## Các hạng mục chưa quyết định (Deferred)
+## Các quyết định đã xác nhận (từ ARCH-001)
 
-Các hạng mục dưới đây cố ý **chưa được quyết định** để giữ đúng phạm vi từng task:
+| ID | Hạng mục | Nội dung quyết định | Nguồn |
+| :--- | :--- | :--- | :--- |
+| DEC-010 | Kiến trúc (chốt cuối) | Phương án A: Fork Zed v1.31.0 + Orbit crates, Rust + GPUI, Windows desktop, single-user, local-first, personal use only. | Product Owner / ARCH-002 |
+| DEC-011 | License boundary | Chưa chốt: 210 crate core GPL-3.0-or-later, 37 crate Apache-2.0 (bao gồm gpui). Cần quyết định phân phối/local-first trước khi viết code native. | ARCH-001 |
+| DEC-012 | Quy trình phát triển | Áp dụng `SOURCE_FIRST_BUILD_LATER`: máy công ty chỉ research/specification/source implementation/static review; build và runtime verification chuyển sang máy cá nhân (DEFERRED_HOME). Không cài system dependencies trên máy công ty. | ARCH-001 follow-up |
+| DEC-013 | Sử dụng & phân phối | `PERSONAL_USE_ONLY`, `DISTRIBUTION: NONE`. Không xây dựng hệ thống thương mại, cloud service, collaboration hoặc distribution pipeline. | Product Owner / ARCH-002 |
+| DEC-014 | Zed revision | Fork từ Zed v1.31.0 (commit d62d34e7670e83f6972ce583a54530bab66e8d9e), shallow clone tại `d:\HAUBP\research\zed-v1.31.0`. | ARCH-001 / ARCH-002 |
+| DEC-015 | Local fork & orbit_core | Tạo local workspace tại `d:\\projects\\orbit_ide\\native`, copy tracked files từ upstream, thêm crate `orbit_core` (identity, version, upstream revision, local-first policy, Zero Cost Lock default). Không sửa upstream research directory. | CORE-001 |
 
-- **Kiến trúc source code & Zed/GPUI Integration (`ARCH-001`)**: Cách kế thừa/tích hợp Zed source, ánh xạ GPUI component/dock/theme, cấu trúc async runtime cho AI Gateway & MCP, lưu trữ local state (SQLite/JSON) và Windows Credential Manager cho API keys.
+
 ## UI-005 — Monolith Fluid Experience
 
 - Chọn enhancement layer Vanilla JS để mở rộng prototype mà không thay đổi sequential queue, failover, routing hoặc thêm dependency.

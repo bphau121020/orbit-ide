@@ -1,0 +1,102 @@
+[
+  {
+    "name": "v1.32.0-pre",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.32.0-pre",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.32.0-pre",
+    "commit": {
+      "sha": "48befcc204dc716f37dddef52e6cb81ec8ae8ecb",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/48befcc204dc716f37dddef52e6cb81ec8ae8ecb"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMi4wLXByZQ=="
+  },
+  {
+    "name": "v1.31.0",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.31.0",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.31.0",
+    "commit": {
+      "sha": "d62d34e7670e83f6972ce583a54530bab66e8d9e",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/d62d34e7670e83f6972ce583a54530bab66e8d9e"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMS4w"
+  },
+  {
+    "name": "v1.31.0-pre",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.31.0-pre",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.31.0-pre",
+    "commit": {
+      "sha": "45c1fa29c1912702ac82cdfd55cdeed7deecd3bb",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/45c1fa29c1912702ac82cdfd55cdeed7deecd3bb"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMS4wLXByZQ=="
+  },
+  {
+    "name": "v1.30.2",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.30.2",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.30.2",
+    "commit": {
+      "sha": "610ea4b8de1c6e887f03563f067278002f41256e",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/610ea4b8de1c6e887f03563f067278002f41256e"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMC4y"
+  },
+  {
+    "name": "v1.30.2-pre",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.30.2-pre",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.30.2-pre",
+    "commit": {
+      "sha": "4f8888d4ff57b46de5278f4931ded4a901863c1c",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/4f8888d4ff57b46de5278f4931ded4a901863c1c"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMC4yLXByZQ=="
+  },
+  {
+    "name": "v1.30.1-pre",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.30.1-pre",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.30.1-pre",
+    "commit": {
+      "sha": "406c7e74feeba4b0150d323bf4046aabedc1d358",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/406c7e74feeba4b0150d323bf4046aabedc1d358"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMC4xLXByZQ=="
+  },
+  {
+    "name": "v1.30.0-pre",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.30.0-pre",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.30.0-pre",
+    "commit": {
+      "sha": "ccfd4fdfa9b9d2e2581629389ff4344c02b873e9",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/ccfd4fdfa9b9d2e2581629389ff4344c02b873e9"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4zMC4wLXByZQ=="
+  },
+  {
+    "name": "v1.29.3",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.29.3",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.29.3",
+    "commit": {
+      "sha": "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4yOS4z"
+  },
+  {
+    "name": "v1.29.2",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.29.2",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.29.2",
+    "commit": {
+      "sha": "2de9e435a5d98657f35c260b5f4dd0979df659e6",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/2de9e435a5d98657f35c260b5f4dd0979df659e6"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4yOS4y"
+  },
+  {
+    "name": "v1.29.1",
+    "zipball_url": "https://api.github.com/repos/zed-industries/zed/zipball/refs/tags/v1.29.1",
+    "tarball_url": "https://api.github.com/repos/zed-industries/zed/tarball/refs/tags/v1.29.1",
+    "commit": {
+      "sha": "2f58040086e07bd170594a7e857ed3a0b2f218e9",
+      "url": "https://api.github.com/repos/zed-industries/zed/commits/2f58040086e07bd170594a7e857ed3a0b2f218e9"
+    },
+    "node_id": "MDM6UmVmMzQwNTQ3NTIwOnJlZnMvdGFncy92MS4yOS4x"
+  }
+]

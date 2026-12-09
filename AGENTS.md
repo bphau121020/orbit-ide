@@ -51,4 +51,26 @@ Chỉ kích hoạt công cụ liên quan đến task. Không tự ý cài đặt
 
 1. Xác minh đầy đủ các tiêu chí nghiệm thu của task bằng công cụ phù hợp (CLI, filesystem, automated test).
 2. Ghi báo cáo Markdown vào `docs/reports/<TASK-ID>.md`.
+
+## Quy trình phát triển (SOURCE_FIRST_BUILD_LATER)
+
+- Máy công ty chỉ dùng cho: architecture research, technical specification, Rust source implementation, Cargo manifest preparation, static source review, upstream API verification, dependency analysis, test case implementation, mock fixtures, documentation.
+- Không cài system dependencies (MSVC, Windows SDK, CMake, Rust toolchain mới), không thay đổi PATH/registry, không chạy full native build, không chạy browser automation.
+- Build, cargo check, native execution, runtime tests, benchmarking chuyển sang máy cá nhân tại nhà (DEFERRED_HOME).
+- Thiếu native build toolchain không tự động chặn source implementation.
+- Không đánh dấu kiểm thử chưa chạy là PASS.
+- ARCH-002 đã hoàn thành architecture specification (Option A: Fork Zed v1.31.0 + Orbit crates), trạng thái `PARTIAL`, chờ Product Owner review trước CORE-001.
+- CORE-001 đã hoàn thành source implementation (M0: local fork + orbit_core), trạng thái `PARTIAL`, chờ build verification tại máy nhà (DEFERRED_HOME).
+- CORE-001-FIX đã hoàn thành source implementation (foundation integration & safety: APP_NAME="Orbit", bin="orbit", policy getters), trạng thái `PARTIAL`, chờ build verification tại máy nhà (DEFERRED_HOME).
+
 3. Cập nhật `docs/STATUS.md` và dừng lại. Không tự động bắt đầu task tiếp theo.
+
+## INCREMENTAL_VERIFIED_DEVELOPMENT
+
+Với task recovery/restoration, áp dụng thêm các gate sau:
+
+- Kiểm tra prerequisite source, repository identity và current inventory trước mỗi task.
+- Nếu foundation source thiếu hoặc provenance không đủ, dừng và báo `BLOCKED`.
+- Không tạo replacement workspace hoặc placeholder implementation khi chưa có source hợp lệ và được phê duyệt.
+- Không đánh dấu full integration `PASS` từ standalone Cargo metadata/check/test.
+- Backup/hash source hiện có trước mọi restoration action và bảo toàn uncommitted changes.

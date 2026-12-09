@@ -1,0 +1,21 @@
+pub mod checkpoint;
+pub mod failure;
+pub mod journal;
+pub mod recovery;
+
+pub use checkpoint::{
+    ActionId, CheckpointError, CheckpointId, CheckpointLedger, CheckpointLedgerError,
+    CheckpointMetadata, ContextBudgetMetadata, ExecutionAttemptId, FileReference,
+    LogicalTaskId, ModelRequestRef, ProgressSummary, RecoverySafetyState, SessionRef,
+};
+pub use failure::{
+    FailureCategory, FailureClassification, FailoverEligibility, RecoverySafety, Retryability,
+};
+pub use journal::{
+    JournalError, JournalStatus, ToolActionRecord, ToolEffect, ToolExecutionJournal,
+};
+pub use recovery::{
+    decide_recovery, CancellationState, ContextHandoff, CostEligibility, EligibleModel,
+    ModelAvailability, ReconciledOutcome, ReconciliationEvidence, RecoveryBudget,
+    RecoveryDecision, RecoveryInput, RoutingContext,
+};
