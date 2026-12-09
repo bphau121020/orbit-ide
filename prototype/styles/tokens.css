@@ -1,0 +1,110 @@
+:root {
+  --bg-canvas: #141416;
+  --bg-surface: #19191C;
+  --bg-elevated: #1F1F22;
+  --bg-interactive: #27272B;
+
+  --border-default: #303035;
+  --border-interactive: #737373;
+  --border-focus: #E4E4E7;
+
+  --text-primary: #E4E4E7;
+  --text-secondary: #A1A1AA;
+  --text-muted: #92929C;
+  --text-disabled: #5C5C66;
+
+  --status-success: #4ADE80;
+  --status-warning: #FBBF24;
+  --status-error: #F87171;
+  --status-info: #60A5FA;
+
+  --font-ui: "Inter Variable", "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --font-scale: 1;
+
+  --text-page-title: calc(20px * var(--font-scale));
+  --lh-page-title: calc(28px * var(--font-scale));
+  --text-section-title: calc(14px * var(--font-scale));
+  --lh-section-title: calc(20px * var(--font-scale));
+  --text-panel-title: calc(12px * var(--font-scale));
+  --lh-panel-title: calc(18px * var(--font-scale));
+  --text-ui: calc(13px * var(--font-scale));
+  --lh-ui: calc(19px * var(--font-scale));
+  --text-button: calc(12.5px * var(--font-scale));
+  --lh-button: calc(18px * var(--font-scale));
+  --text-input: calc(13px * var(--font-scale));
+  --lh-input: calc(20px * var(--font-scale));
+  --text-metadata: calc(11.5px * var(--font-scale));
+  --lh-metadata: calc(17px * var(--font-scale));
+  --text-agent: calc(13px * var(--font-scale));
+  --lh-agent: calc(21px * var(--font-scale));
+  --text-editor: calc(13.5px * var(--font-scale));
+  --lh-editor: calc(22px * var(--font-scale));
+  --text-terminal: calc(12.5px * var(--font-scale));
+  --lh-terminal: calc(20px * var(--font-scale));
+  --text-telemetry: calc(12px * var(--font-scale));
+  --lh-telemetry: calc(18px * var(--font-scale));
+
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --border-width: 1px;
+  --radius-sm: 4px;
+  --radius-control: 6px;
+  --radius-input: 8px;
+  --radius-card: 10px;
+  --radius-modal: 12px;
+
+  --icon-size: 16px;
+  --title-bar-height: 38px;
+  --activity-bar-width: 44px;
+  --tab-bar-height: 36px;
+  --status-bar-height: 26px;
+  --tree-row-height: 28px;
+  --btn-compact-height: 28px;
+  --btn-height: 32px;
+  --input-height: 34px;
+  --table-row-height: 36px;
+  --sidebar-width: 240px;
+  --ai-panel-width: 360px;
+  --bottom-panel-height: 200px;
+
+  --motion-press: 80ms;
+  --motion-hover: 300ms;
+  --motion-tab: 300ms;
+  --motion-dropdown: 300ms;
+  --motion-tooltip: 300ms;
+  --motion-palette: 300ms;
+  --motion-modal: 300ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-reduced-motion="true"] {
+  --motion-press: 0ms;
+  --motion-hover: 0ms;
+  --motion-tab: 0ms;
+  --motion-dropdown: 0ms;
+  --motion-tooltip: 0ms;
+  --motion-palette: 0ms;
+  --motion-modal: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-press: 0ms;
+    --motion-hover: 0ms;
+    --motion-tab: 0ms;
+    --motion-dropdown: 0ms;
+    --motion-tooltip: 0ms;
+    --motion-palette: 0ms;
+    --motion-modal: 0ms;
+  }
+}
