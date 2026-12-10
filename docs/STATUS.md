@@ -1,17 +1,26 @@
 # Orbit IDE — Trạng thái dự án (Status)
 
+## Current task authority — 2026-12-09
+
+- **ID**: `M0-HOME-001`
+- **Tên**: Native Toolchain Readiness & Windows Build Environment
+- **Trạng thái**: `BLOCKED_PENDING_SYSTEM_PREREQUISITES`
+- **Báo cáo**: `docs/reports/M0-HOME-001.md`
+- **Kết luận**: VS/MSVC/SDK và minimal probes PASS; CMake, Spectre libraries và MSVC Rust project components/targets chưa đủ; chưa chạy full native build hoặc MSVC domain suite.
+- **Bước tiếp theo**: owner bổ sung prerequisite và rerun M0-HOME-001; không tự động bắt đầu M0-HOME-002.
+
 ## Task hiện tại
 
-- **ID**: `M0-RECOVERY-001`
-- **Tên**: Workspace Integrity Audit & Safe Foundation Restoration
-- **Trạng thái**: `BLOCKED (SOURCE_UNAVAILABLE)`
-- **Báo cáo**: `docs/reports/M0-RECOVERY-001.md`
+- **ID**: `REBUILD-004`
+- **Tên**: Recovery & Domain Integration
+- **Trạng thái**: `DONE (PASS; NATIVE RUNTIME NOT RUN)`
+- **Báo cáo**: `docs/reports/REBUILD-004.md`
 
 ## Task tiếp theo
 
-- **ID**: `BLOCKED_PENDING_SOURCE_RESTORATION`
-- **Tên**: Cung cấp và xác minh Orbit native foundation
-- **Trạng thái**: `BLOCKED`
+- **ID**: `M0-HOME-001`
+- **Tên**: Native Toolchain Readiness
+- **Trạng thái**: `AWAITING_REVIEW`
 
 ## Theo dõi giai đoạn
 
@@ -32,6 +41,10 @@
 | Giai đoạn 3 — Task Domain | `TASK-DOMAIN-001` | `DONE (PARTIAL / UNVERIFIED)` | `orbit_tasks`: lifecycle, dependency graph, sequential scheduler, attempt/cancellation/reconciliation safety và read model; compile/test `DEFERRED_HOME` |
 | Giai đoạn 3 — Agent/Recovery Domain | `RECOVERY-DOMAIN-001` | `DONE (PARTIAL / UNVERIFIED)` | `orbit_agent`: checkpoint, bounded tool journal, failure classification, deterministic recovery và reconciliation boundary; compile/test `DEFERRED_HOME`; thiếu public source foundation để integration |
 | Giai đoạn 0 — Recovery & Integrity | `M0-RECOVERY-001` | `BLOCKED (SOURCE_UNAVAILABLE)` | Audit xác nhận native foundation không có trong checkout/history/known backup; `orbit_agent` đã backup/hash-verified; standalone metadata/check/test pass, full integration chưa verify; report `docs/reports/M0-RECOVERY-001.md` |
+| Giai đoạn 2 — Native Foundation Reconstruction | `REBUILD-001` | `DONE (PASS; APP BUILD NOT RUN)` | Official Zed v1.31.0 pinned revision verified; full upstream workspace reconstructed; `orbit_agent` check/test/fmt/clippy pass; report `docs/reports/REBUILD-001.md` |
+| Giai đoạn 3 — Core & Model Intelligence Reconstruction | `REBUILD-002` | `DONE (PASS; PROVIDER/NATIVE RUNTIME NOT RUN)` | `orbit_core` + `orbit_models` reconstructed; targeted compilation/tests/fmt/clippy and 8 recovery regressions pass; report `docs/reports/REBUILD-002.md` |
+| Giai đoạn 3 — Task Engine Reconstruction | `REBUILD-003` | `DONE (PASS; NATIVE RUNTIME NOT RUN)` | `orbit_tasks` reconstructed; 14 task tests plus 29 existing domain regressions pass; report `docs/reports/REBUILD-003.md` |
+| Giai đoạn 3 — Recovery & Domain Integration | `REBUILD-004` | `DONE (PASS; NATIVE RUNTIME NOT RUN)` | Four-crate integration; 28 cross-crate scenarios plus 43 baseline tests pass; report `docs/reports/REBUILD-004.md` |
 | Giai đoạn 1 — UI/UX Design | `UI-005` | `PARTIAL (AWAITING MANUAL REVIEW)` | Monolith Fluid Experience v1.3.0; Design Freeze: `APPROVED` (`docs/reports/UI-005.md`) |
 | Giai đoạn 1 — UI/UX Design | `UI-005-FIX` | `PARTIAL (BROWSER AUDIT BLOCKED)` | Localization và các thiếu sót UI-005 đã sửa; report `docs/reports/UI-005-FIX.md`; Chrome DevTools MCP chưa khả dụng |
 | Giai đoạn 1 — UI/UX Design | `UI-005-QA` | `BLOCKED (RUNTIME AUTOMATION UNAVAILABLE)` | Browser runtime chưa thể xác minh ổn định; report `docs/reports/UI-005-QA.md`; không sửa source |
@@ -51,3 +64,9 @@
 - TASK-DOMAIN-001: source implementation và static review hoàn thành; không chạy Cargo; `TASK-DOMAIN-CHECK` và `TASK-DOMAIN-TEST` chờ máy nhà.
 - RECOVERY-DOMAIN-001: source implementation và static review hoàn thành; không chạy Cargo; `RECOVERY-DOMAIN-CHECK` và `RECOVERY-DOMAIN-TEST` chờ máy nhà; integration với foundation public APIs là gap cần xử lý sau.
 - M0-RECOVERY-001: audit và preservation hoàn thành; standalone metadata/check/test pass nhưng full foundation unavailable; dừng tại `BLOCKED_PENDING_SOURCE_RESTORATION`.
+- REBUILD-001: official pinned foundation đã reconstructed và targeted recovery verification pass; native application build/runtime chưa chạy; dừng để Product Owner review trước REBUILD-002.
+- REBUILD-002: `orbit_core` và `orbit_models` đã reconstructed, targeted check/test/fmt/clippy pass cùng 8 recovery regressions; provider runtime, native application build/runtime và task/agent integration chưa chạy; dừng trước REBUILD-003.
+- Các mục `AI-DOMAIN-001`, `AI-DOMAIN-002` và `CORE-001` trong bảng lịch sử giữ nguyên provenance cũ; verification hiện hành của source reconstructed là `REBUILD-002`.
+- REBUILD-003: `orbit_tasks` đã reconstructed với lifecycle, dependency graph, deterministic sequential scheduler, cancellation/reconciliation safety và queue read model; 14 task tests cùng 29 baseline tests pass; dừng trước REBUILD-004.
+- REBUILD-004: `orbit_agent` đã tích hợp public APIs thật của `orbit_models` và `orbit_tasks`, shared identities, actual routing, Zero Cost Lock, retry/failover budget và scheduler recovery safety; 71 behavioral tests pass; dừng trước M0-HOME-001.
+- Historical CORE/AI/TASK implementation reports được giữ nguyên; source implementation cũ không được coi là hiện diện trong native checkout và được đánh dấu `SUPERSEDED_BY_REBUILD` cho các bước REBUILD tương ứng.

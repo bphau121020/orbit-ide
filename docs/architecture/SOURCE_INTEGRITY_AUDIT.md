@@ -4,6 +4,10 @@
 
 Foundation Orbit native không có trong checkout hiện tại và chưa tìm thấy candidate local có provenance đủ để khôi phục an toàn. `orbit_agent` được bảo toàn bằng backup hash-verified. Trạng thái restoration: `NOT_POSSIBLE` trong task này.
 
+## REBUILD-001 superseding outcome
+
+Kết luận trên là historical evidence của `M0-RECOVERY-001`. Với Product Owner authorization tại `REBUILD-001`, foundation đã được tải lại từ official Zed `v1.31.0` và revision `d62d34e7670e83f6972ce583a54530bab66e8d9e`, sau đó tích hợp `orbit_agent` bằng manifest changes tối thiểu. Chi tiết provenance và verification nằm trong `docs/reports/REBUILD-001.md` và `docs/architecture/SOURCE_INVENTORY.md`.
+
 ## Repository identity
 
 | Hạng mục | Evidence |

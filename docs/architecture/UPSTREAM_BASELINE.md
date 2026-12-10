@@ -1,5 +1,18 @@
 # UPSTREAM_BASELINE — CORE-001
 
+## REBUILD-001 actual provenance evidence
+
+The historical fork path was unavailable during M0-RECOVERY-001. REBUILD-001 rebuilt from the official remote `https://github.com/zed-industries/zed.git` using tag `v1.31.0`, which resolved to commit `d62d34e7670e83f6972ce583a54530bab66e8d9e`.
+
+- Fresh shallow staging checkout: `.tmp/zed-v1.31.0-rebuild-01`.
+- Upstream tracked file inventory: 4,424.
+- Upstream Cargo.lock SHA-256 before integration: `2FC9E01E17EB5A88C720E889962DBF6FCA82EA21E371595BD2B55947463D9A1D`.
+- `rust-toolchain.toml`: channel `1.100.0`, profile `minimal`, upstream component/target declarations preserved.
+- Metadata after integration: 265 packages/workspace members, `zed` and `orbit_agent` present.
+- Current integrated Cargo.lock differs from upstream only by the local `orbit_agent` package entry; current SHA-256 `9136ADB3828FB88468175DE5624840E20A7A4F1DB94D94769059F13552D127C8`.
+
+The reconstructed tree is official upstream plus documented local integration and is not claimed identical to the missing historical fork.
+
 ## 1. Nguồn upstream
 
 | Hạng mục | Giá trị | Mức xác minh |

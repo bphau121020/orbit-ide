@@ -1,0 +1,10 @@
+# Rust build artifacts
+**/target/
+
+# Local reconstruction staging and preservation material
+.tmp/
+
+# Local logs and environment files
+*.log
+.env
+.env.*

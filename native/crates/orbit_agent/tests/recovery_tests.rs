@@ -1,17 +1,18 @@
 use orbit_agent::{
-    decide_recovery, ActionId, CancellationState, CheckpointId, CheckpointLedger,
-    CheckpointMetadata, ContextBudgetMetadata, CostEligibility, EligibleModel,
-    ExecutionAttemptId, FailureCategory, FailureClassification, JournalStatus, LogicalTaskId,
-    ModelAvailability, ProgressSummary, RecoveryBudget, RecoveryDecision, RecoveryInput,
-    RecoverySafety, RecoverySafetyState, RoutingContext, SessionRef, ToolActionRecord,
-    ToolEffect, ToolExecutionJournal,
+    ActionId, CancellationState, CheckpointId, CheckpointLedger, CheckpointMetadata,
+    ContextBudgetMetadata, CostEligibility, EligibleModel, ExecutionAttemptId, FailureCategory,
+    FailureClassification, JournalStatus, LogicalTaskId, ModelAvailability, ProgressSummary,
+    RecoveryBudget, RecoveryDecision, RecoveryInput, RecoverySafety, RecoverySafetyState,
+    RoutingContext, SessionRef, ToolActionRecord, ToolEffect, ToolExecutionJournal,
+    decide_recovery,
 };
+use orbit_tasks::TaskId;
 
 fn checkpoint(task_id: &LogicalTaskId, attempt_id: &ExecutionAttemptId) -> CheckpointMetadata {
     CheckpointMetadata {
         checkpoint_id: CheckpointId::new("checkpoint-1").unwrap(),
-        task_id: task_id.clone(),
-        attempt_id: attempt_id.clone(),
+        task_id: *task_id,
+        attempt_id: *attempt_id,
         session_ref: SessionRef::new("session-1").unwrap(),
         model_request_ref: None,
         sequence: 1,
@@ -29,6 +30,14 @@ fn checkpoint(task_id: &LogicalTaskId, attempt_id: &ExecutionAttemptId) -> Check
         },
         recovery_safety: RecoverySafetyState::ReadyToResume,
     }
+}
+
+fn make_task(id: u64) -> LogicalTaskId {
+    TaskId(id)
+}
+
+fn attempt(task_id: LogicalTaskId, sequence: u64) -> ExecutionAttemptId {
+    ExecutionAttemptId { task_id, sequence }
 }
 
 fn routing() -> RoutingContext {
@@ -51,8 +60,8 @@ fn routing() -> RoutingContext {
 
 #[test]
 fn checkpoint_ledger_is_typed_and_bounded_without_eviction() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let mut ledger = CheckpointLedger::new(1).unwrap();
     ledger.insert(checkpoint(&task, &attempt)).unwrap();
     assert!(ledger.insert(checkpoint(&task, &attempt)).is_err());
@@ -61,23 +70,25 @@ fn checkpoint_ledger_is_typed_and_bounded_without_eviction() {
 
 #[test]
 fn journal_rejects_stale_identity_and_preserves_unknown_outcome() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let other_task = LogicalTaskId::new("task-2").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let other_task = make_task(2);
+    let attempt = attempt(task, 1);
     let action = ActionId::new("action-1").unwrap();
     let mut journal = ToolExecutionJournal::new(4).unwrap();
     journal
         .record(ToolActionRecord::planned(
             action.clone(),
-            task.clone(),
-            attempt.clone(),
+            task,
+            attempt,
             ToolEffect::ExternalSideEffect,
             1,
         ))
         .unwrap();
-    assert!(journal
-        .transition(&action, &other_task, &attempt, JournalStatus::Started)
-        .is_err());
+    assert!(
+        journal
+            .transition(&action, &other_task, &attempt, JournalStatus::Started)
+            .is_err()
+    );
     journal
         .transition(&action, &task, &attempt, JournalStatus::Started)
         .unwrap();
@@ -89,8 +100,8 @@ fn journal_rejects_stale_identity_and_preserves_unknown_outcome() {
 
 #[test]
 fn rate_limit_switches_only_to_revalidated_free_model() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let failure = FailureClassification::from_category(FailureCategory::RateLimited);
     let journal = ToolExecutionJournal::new(4).unwrap();
     let budget = RecoveryBudget {
@@ -111,20 +122,23 @@ fn rate_limit_switches_only_to_revalidated_free_model() {
         budget: &budget,
         reconciliation: None,
     });
-    assert_eq!(decision, RecoveryDecision::SwitchToEligibleModel("model-replacement".to_string()));
+    assert_eq!(
+        decision,
+        RecoveryDecision::SwitchToEligibleModel("model-replacement".to_string())
+    );
 }
 
 #[test]
 fn unknown_outcome_requires_reconciliation_before_recovery() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let action = ActionId::new("action-1").unwrap();
     let mut journal = ToolExecutionJournal::new(4).unwrap();
     journal
         .record(ToolActionRecord::planned(
             action.clone(),
-            task.clone(),
-            attempt.clone(),
+            task,
+            attempt,
             ToolEffect::TerminalExecution,
             1,
         ))
@@ -156,8 +170,8 @@ fn unknown_outcome_requires_reconciliation_before_recovery() {
 
 #[test]
 fn cancellation_pending_does_not_release_recovery_slot() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let failure = FailureClassification::from_category(FailureCategory::ProviderUnavailable);
     let journal = ToolExecutionJournal::new(2).unwrap();
     let budget = RecoveryBudget {
@@ -183,8 +197,8 @@ fn cancellation_pending_does_not_release_recovery_slot() {
 
 #[test]
 fn zero_cost_lock_blocks_paid_replacement() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let failure = FailureClassification::from_category(FailureCategory::QuotaExhausted);
     let journal = ToolExecutionJournal::new(2).unwrap();
     let mut policy = routing();
@@ -219,16 +233,16 @@ fn failure_classification_does_not_assume_every_failure_is_retryable() {
 
 #[test]
 fn reconciliation_must_match_action_identity() {
-    let task = LogicalTaskId::new("task-1").unwrap();
-    let attempt = ExecutionAttemptId::new("attempt-1").unwrap();
+    let task = make_task(1);
+    let attempt = attempt(task, 1);
     let action = ActionId::new("action-1").unwrap();
     let stale_action = ActionId::new("action-stale").unwrap();
     let mut journal = ToolExecutionJournal::new(2).unwrap();
     journal
         .record(ToolActionRecord::planned(
             action.clone(),
-            task.clone(),
-            attempt.clone(),
+            task,
+            attempt,
             ToolEffect::ExternalSideEffect,
             1,
         ))
@@ -239,8 +253,8 @@ fn reconciliation_must_match_action_identity() {
     let failure = FailureClassification::from_category(FailureCategory::Timeout);
     let evidence = orbit_agent::ReconciliationEvidence {
         action_id: stale_action,
-        task_id: task.clone(),
-        attempt_id: attempt.clone(),
+        task_id: task,
+        attempt_id: attempt,
         outcome: orbit_agent::ReconciledOutcome::NoSideEffect,
     };
     let budget = RecoveryBudget {

@@ -1,5 +1,47 @@
 # HOME_BUILD_GUIDE — CORE-001
 
+## M0-HOME-001 current gate
+
+The current task is an audit gate, not a native build instruction. Do not use the historical installation steps below as evidence that the current host is ready. Current result: `BLOCKED_PENDING_SYSTEM_PREREQUISITES`.
+
+Pinned source evidence:
+
+- `native/docs/src/development/windows.md` requires MSVC C++ tools, Windows SDK >= 10.0.20348.0, CMake and a VS Developer Command Prompt.
+- `native/rust-toolchain.toml` pins Rust 1.100.0 and declares `rustfmt`, `clippy`, `rust-analyzer`, `rust-src`, `wasm32-wasip2`, `wasm32-unknown-unknown` and `x86_64-unknown-linux-musl`.
+- `native/Cargo.lock` contains `cmake 0.1.56`, `aws-lc-sys` and `msvc_spectre_libs 0.1.3` evidence.
+
+Current audit:
+
+- VS 2022 Community 17.14.45, MSVC 14.44.35207 and Windows SDK 10.0.26100.0 are available.
+- `VsDevCmd.bat -arch=x64 -host_arch=x64` is required before compile; direct PATH inspection is not sufficient.
+- CMake and Ninja are not available. CMake is a blocker because the pinned guide marks it required by `wasmtime-c-api-impl`.
+- MSVC Spectre libraries were not confirmed by `vswhere`; treat them as a blocker until installed/verified.
+- MSVC Rust toolchain is base-only; do not change global default. Install only the pinned missing components/targets after owner approval.
+- `LongPathsEnabled=1` is already present. Do not change registry or global Git config in this task.
+
+After prerequisites are resolved, use a fresh x64 Developer Command Prompt and start with two Cargo jobs because the last snapshot had only ~3.64 GiB free RAM and ~9.38 GiB free on C:. Run targeted four-crate MSVC metadata/check/test/fmt/clippy first. Do not infer full native application build or runtime from those results.
+
+## M0-HOME gate after REBUILD-004
+
+REBUILD-004 completed source-level GNU verification for all four Orbit domain crates. This does not prove MSVC compiler, Windows SDK, CMake/Ninja, native application build, provider runtime, durable restart recovery or startup isolation.
+
+The next task is `M0-HOME-001` — Native Toolchain Readiness. Verify prerequisites on the home machine before any native application build. Do not treat the domain test suite as native runtime evidence.
+
+## REBUILD-001 verification record
+
+The native foundation was reconstructed from official Zed `v1.31.0` at commit `d62d34e7670e83f6972ce583a54530bab66e8d9e`. The targeted recovery verification commands are:
+
+```cmd
+rustup toolchain install 1.100.0-x86_64-pc-windows-gnu --profile minimal --no-self-update
+cargo +1.100.0-x86_64-pc-windows-gnu metadata --format-version 1 --no-deps
+cargo +1.100.0-x86_64-pc-windows-gnu check -p orbit_agent --locked
+cargo +1.100.0-x86_64-pc-windows-gnu test -p orbit_agent --locked
+cargo +1.100.0-x86_64-pc-windows-gnu fmt -p orbit_agent -- --check
+cargo +1.100.0-x86_64-pc-windows-gnu clippy -p orbit_agent --all-targets --locked
+```
+
+REBUILD-001 đã chạy các lệnh trên thành công. Không chạy `cargo build --release`, không chạy native application và không đánh dấu runtime/data isolation PASS.
+
 ## M0 recovery integrity gate
 
 Trước khi chạy full native verification, xác minh source foundation đã được Product Owner cung cấp và provenance khớp `UPSTREAM_BASELINE.md`. Không dùng minimal `orbit_agent` workspace làm substitute.
@@ -11,7 +53,7 @@ git ls-files native
 cargo metadata --format-version 1 --no-deps
 ```
 
-Chỉ tiếp tục full workspace check khi có `native/Cargo.lock`, `native/rust-toolchain.toml`, `orbit_core`, `orbit_models`, `orbit_tasks` và upstream workspace members. Nếu thiếu, giữ trạng thái `BLOCKED_PENDING_SOURCE_RESTORATION`.
+REBUILD-001 đã xác minh full upstream workspace với `native/Cargo.lock`, `native/rust-toolchain.toml` và upstream members. `orbit_core`, `orbit_models`, `orbit_tasks` là các Orbit reconstruction task tiếp theo; chỉ chạy full Orbit application/integration verification sau REBUILD-002/003/004. Nếu foundation upstream thiếu, giữ trạng thái `BLOCKED_PENDING_SOURCE_RESTORATION`.
 
 ## Recovery domain verification
 

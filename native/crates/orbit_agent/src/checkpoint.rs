@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 
+pub use orbit_tasks::{ExecutionAttemptId, SessionRef, TaskId};
+pub type LogicalTaskId = TaskId;
+
 macro_rules! string_identity {
     ($name:ident) => {
         #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
@@ -23,9 +26,6 @@ macro_rules! string_identity {
 }
 
 string_identity!(CheckpointId);
-string_identity!(LogicalTaskId);
-string_identity!(ExecutionAttemptId);
-string_identity!(SessionRef);
 string_identity!(ModelRequestRef);
 string_identity!(ActionId);
 

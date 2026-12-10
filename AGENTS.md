@@ -74,3 +74,12 @@ Với task recovery/restoration, áp dụng thêm các gate sau:
 - Không tạo replacement workspace hoặc placeholder implementation khi chưa có source hợp lệ và được phê duyệt.
 - Không đánh dấu full integration `PASS` từ standalone Cargo metadata/check/test.
 - Backup/hash source hiện có trước mọi restoration action và bảo toàn uncommitted changes.
+
+## REBUILD_FOUNDATION
+
+- Option B chỉ được dùng khi Product Owner xác nhận; REBUILD-001 dùng official Zed `v1.31.0` tại revision `d62d34e7670e83f6972ce583a54530bab66e8d9e`.
+- Clone/fetch vào staging riêng, validate provenance và metadata trước khi swap vào `native/`.
+- Giữ upstream source/assets/license/toolchain; chỉ sửa manifest integration và `orbit_agent` trong phạm vi được phê duyệt.
+- Không tạo `orbit_core`, `orbit_models`, `orbit_tasks` hoặc placeholder để che missing dependency.
+- Full application build/runtime không được suy ra từ targeted recovery PASS.
+- Historical CORE/AI/TASK reports không được coi là current source evidence sau rebuild; dùng `SOURCE_INVENTORY.md` và actual filesystem làm authority.

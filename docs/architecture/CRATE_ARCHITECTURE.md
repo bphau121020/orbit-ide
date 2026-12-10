@@ -1,5 +1,9 @@
 # CRATE_ARCHITECTURE — ARCH-002
 
+## REBUILD-004 verification status
+
+The reconstructed native workspace now has the verified dependency direction `orbit_core -> orbit_models`, `orbit_tasks`, and `orbit_agent -> orbit_core/orbit_models/orbit_tasks`. `orbit_agent` is the recovery coordination sink; models and tasks do not depend on it. The actual boundary is covered by 28 cross-crate behavior tests. No event bus, persistence layer, provider adapter or dependency cycle was added.
+
 ## 1. Nguyên tắc
 
 - Ít crate, ít abstraction, dependency direction rõ ràng.
@@ -25,8 +29,8 @@
 ```
 orbit_core -> orbit_ui, orbit_ai, orbit_agent, orbit_tasks, orbit_store
 orbit_ai -> orbit_models, orbit_store
-orbit_agent -> orbit_ai, orbit_store, orbit_tasks
-orbit_tasks -> orbit_store
+orbit_agent -> orbit_core, orbit_models, orbit_tasks
+orbit_tasks -> (none Orbit)
 orbit_store -> (none Orbit)
 orbit_ui -> orbit_ai, orbit_models, orbit_tasks
 orbit_models -> (none Orbit)

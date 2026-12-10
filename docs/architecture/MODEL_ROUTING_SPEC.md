@@ -1,5 +1,15 @@
 # MODEL_ROUTING_SPEC — ARCH-002
 
+## REBUILD-002 verification status
+
+`orbit_core` và `orbit_models` đã được reconstructed trong full workspace. Registry/routing hiện có source typed và đã pass targeted `check`, synthetic tests, formatting và Clippy bằng pinned toolchain. Các provider target vẫn là registration identities; không có provider adapter hoặc runtime availability claim.
+
+## REBUILD-004 integration status
+
+Recovery uses `ModelRegistry::route` as the only eligibility boundary. `RoutingRequest::excluded_models` carries failed models within one recovery sequence, using composite `ModelKey` identity and `ExcludedByRecovery` evidence. `DomainCoordinator` enforces the `orbit_core` Zero Cost Lock policy at route time and never fabricates a paid or unknown fallback. Dispatch-time Gateway revalidation remains required for future runtime integration.
+
+Implementation giữ hard-filter-first semantics: access, terms, availability, fresh cost eligibility, capability, checked context/output budget, quota, rate limit và metadata freshness. Unknown/stale evidence không được nâng thành eligible; routing decision trả exclusion reason có cấu trúc và deterministic identity tie-break.
+
 ## 1. Mục đích
 
 Smart routing chọn model/provider phù hợp cho từng task, kèm Zero Cost Lock mặc định bật.

@@ -69,3 +69,11 @@ Thiếu native build toolchain không tự động chặn source implementation.
 - Không replacement workspace, placeholder crate, reclone upstream, apply stash hoặc chọn version chỉ theo timestamp.
 - Standalone Cargo metadata/check/test phải ghi rõ `STANDALONE_VERIFICATION_ONLY`; không suy ra full integration pass.
 - Full workspace validation chỉ thực hiện sau khi source pinned, lockfile, toolchain, license và Orbit crates được xác minh.
+
+## REBUILD_FOUNDATION
+
+- Product Owner authorization là prerequisite cho Option B; upstream revision phải được xác minh qua official remote, tag và exact commit.
+- Rebuild luôn dùng staging riêng, preservation backup/hash và safe swap; không clone đè `native/`.
+- Cargo.lock upstream được hash trước integration; chỉ chấp nhận thay đổi do Cargo resolution cần thiết cho local member.
+- Targeted check/test/fmt/clippy của `orbit_agent` là recovery verification; không đồng nghĩa native application build/runtime PASS.
+- Sau task phải cập nhật source inventory, roadmap, status và dừng để Product Owner review.

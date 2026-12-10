@@ -1,5 +1,13 @@
 # TASK_QUEUE_SPEC — ARCH-002
 
+## REBUILD-003 verification status
+
+`orbit_tasks` đã được reconstructed trong full workspace và pass targeted check/test/fmt/clippy bằng pinned toolchain. Implementation giữ task state private, lifecycle transition typed, iterative cycle detection, single active slot trong một scheduler instance, generation-bound approval/quota signals, cancellation/reconciliation safety và bounded queue read model.
+
+REBUILD-004 đã nối `orbit_agent::DomainCoordinator` với public scheduler API. Agent không duplicate lifecycle state; model switch giữ task/attempt, network retry dùng network-attempt riêng, và slot chỉ release qua scheduler terminal transition đã validate.
+
+Task engine không thực thi agent/provider request, không gọi network, không persistence hoặc background polling. Integration boundary với `orbit_agent` đã verify ở domain level; native runtime vẫn chưa chạy.
+
 ## 1. Mục đích
 
 Sequential task queue cho Orbit agent, tối đa 1 coding task active tại một thời điểm.

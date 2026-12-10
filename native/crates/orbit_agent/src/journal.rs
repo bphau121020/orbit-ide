@@ -59,7 +59,9 @@ impl ToolActionRecord {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JournalError {
-    CapacityExceeded { capacity: usize },
+    CapacityExceeded {
+        capacity: usize,
+    },
     DuplicateAction,
     MissingAction,
     IdentityMismatch,
@@ -73,11 +75,15 @@ pub enum JournalError {
 impl fmt::Display for JournalError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::CapacityExceeded { capacity } => write!(formatter, "journal capacity exceeded: {capacity}"),
+            Self::CapacityExceeded { capacity } => {
+                write!(formatter, "journal capacity exceeded: {capacity}")
+            }
             Self::DuplicateAction => formatter.write_str("duplicate tool action"),
             Self::MissingAction => formatter.write_str("tool action not found"),
             Self::IdentityMismatch => formatter.write_str("tool action identity mismatch"),
-            Self::InvalidTransition { from, to } => write!(formatter, "invalid journal transition: {from:?} -> {to:?}"),
+            Self::InvalidTransition { from, to } => {
+                write!(formatter, "invalid journal transition: {from:?} -> {to:?}")
+            }
             Self::NonMonotonicSequence => formatter.write_str("journal sequence is not monotonic"),
         }
     }
@@ -152,7 +158,10 @@ impl ToolExecutionJournal {
         self.entries.iter().any(|entry| {
             &entry.task_id == task_id
                 && &entry.attempt_id == attempt_id
-                && matches!(entry.status, JournalStatus::Started | JournalStatus::OutcomeUnknown)
+                && matches!(
+                    entry.status,
+                    JournalStatus::Started | JournalStatus::OutcomeUnknown
+                )
         })
     }
 
@@ -179,7 +188,10 @@ impl ToolExecutionJournal {
             .filter(|entry| {
                 &entry.task_id == task_id
                     && &entry.attempt_id == attempt_id
-                    && matches!(entry.status, JournalStatus::Started | JournalStatus::OutcomeUnknown)
+                    && matches!(
+                        entry.status,
+                        JournalStatus::Started | JournalStatus::OutcomeUnknown
+                    )
             })
             .map(|entry| entry.action_id.clone())
             .collect()

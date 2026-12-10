@@ -2,6 +2,12 @@
 
 ## Recovery domain foundation
 
+## REBUILD-004 integration status
+
+`orbit_agent::DomainCoordinator` now coordinates the actual public APIs of `orbit_models` and `orbit_tasks`. Checkpoint and journal identities use the owner task types for task, execution-attempt and session semantics; checkpoint, model-request and tool-action identities remain distinct. Model routing is delegated to `ModelRegistry::route`, while the scheduler remains the sole owner of lifecycle and active-slot release.
+
+Quota/approval signals, cancellation, unknown outcomes and reconciliation are generation-bound by `orbit_tasks`. Retry/failover budget is bounded and consumed only by an accepted transition. The coordinator performs no provider request or tool execution.
+
 `RECOVERY-DOMAIN-001` bổ sung crate `orbit_agent` làm boundary thuần domain cho checkpoint, tool journal, failure classification và recovery decision. Crate không thực thi request/tool, không sở hữu task state và không cung cấp agent runtime.
 
 - Checkpoint phân biệt logical task, execution attempt, model request, session và tool action; metadata chỉ giữ structured progress, file/symbol references và context budget.
@@ -10,7 +16,7 @@
 - Context handoff chỉ là structured metadata; không chứa chain-of-thought, credentials hoặc full tool output.
 - In-memory checkpoint/journal không được coi là durable sau restart. Future persistence layer phải xác nhận durability trước resume.
 
-Checkout tại thời điểm task không có source `orbit_core`, `orbit_models` hoặc `orbit_tasks`; integration với public types thật được ghi là integration gap, không mở rộng scope recovery crate.
+The current checkout contains all four reconstructed Orbit crates. Provider runtime, durable persistence, restart resume and native runtime remain outside this source-level verification boundary.
 
 ## 1. Mục đích
 

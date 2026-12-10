@@ -1,5 +1,11 @@
 # AI_GATEWAY_SPEC — ARCH-002
 
+## REBUILD-002 domain boundary
+
+`orbit_core` và `orbit_models` hiện đã có reconstructed source và targeted Cargo verification trong full workspace. Domain layer cung cấp policy getters, composite model identity, registry, routing decision, usage/performance evidence, quota/rate-limit observations và Observatory read model.
+
+Domain layer không gửi request, không sở hữu credential, không parse provider protocol, không persistence và không tự retry/poll. Gateway tương lai phải revalidate access, terms, cost, quota và freshness ngay trước dispatch; provider runtime integration vẫn chưa được verify.
+
 ## 1. Mục đích
 
 Unified AI Gateway thống nhất việc gọi language model qua nhiều provider, tái chọn abstraction hiện có của Zed (`language_models`). Gateway chạy trên background task, không block UI thread.

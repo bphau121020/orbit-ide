@@ -25,6 +25,9 @@
 | DEC-014 | Zed revision | Fork từ Zed v1.31.0 (commit d62d34e7670e83f6972ce583a54530bab66e8d9e), shallow clone tại `d:\HAUBP\research\zed-v1.31.0`. | ARCH-001 / ARCH-002 |
 | DEC-015 | Local fork & orbit_core | Tạo local workspace tại `d:\\projects\\orbit_ide\\native`, copy tracked files từ upstream, thêm crate `orbit_core` (identity, version, upstream revision, local-first policy, Zero Cost Lock default). Không sửa upstream research directory. | CORE-001 |
 
+| DEC-016 | Foundation reconstruction | Product Owner chọn Option B: rebuild từ official Zed tag `v1.31.0`, revision `d62d34e7670e83f6972ce583a54530bab66e8d9e`; không coi historical reports là source evidence và không tái tạo crate thiếu từ report. | Product Owner / REBUILD-001 |
+| DEC-017 | Recovery integration boundary | Giữ `orbit_agent` hiện có, đăng ký member tối thiểu vào reconstructed upstream workspace, chưa tạo `orbit_core`, `orbit_models` hoặc `orbit_tasks`; shared identity/routing/task integration chuyển REBUILD-002/003/004. | REBUILD-001 |
+
 
 ## UI-005 — Monolith Fluid Experience
 

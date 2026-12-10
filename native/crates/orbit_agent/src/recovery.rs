@@ -2,9 +2,7 @@ use crate::checkpoint::{
     ActionId, CheckpointId, CheckpointMetadata, ExecutionAttemptId, FileReference, LogicalTaskId,
     RecoverySafetyState,
 };
-use crate::failure::{
-    FailureCategory, FailureClassification, RecoverySafety, Retryability,
-};
+use crate::failure::{FailureCategory, FailureClassification, RecoverySafety, Retryability};
 use crate::journal::{JournalStatus, ToolEffect, ToolExecutionJournal};
 use std::collections::BTreeSet;
 
@@ -75,6 +73,26 @@ impl RecoveryBudget {
     pub fn failovers_available(&self) -> bool {
         self.failovers_used < self.max_failovers
     }
+
+    pub fn consume_retry(&mut self) -> bool {
+        if !self.retries_available() {
+            return false;
+        }
+        self.retries_used += 1;
+        true
+    }
+
+    pub fn consume_failover(&mut self) -> bool {
+        if !self.failovers_available() {
+            return false;
+        }
+        self.failovers_used += 1;
+        true
+    }
+
+    pub fn exclude_model(&mut self, model_id: impl Into<String>) {
+        self.excluded_models.insert(model_id.into());
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -124,7 +142,10 @@ pub fn decide_recovery(input: RecoveryInput<'_>) -> RecoveryDecision {
         if &checkpoint.task_id != input.task_id || &checkpoint.attempt_id != input.attempt_id {
             return RecoveryDecision::NoSafeRecovery;
         }
-        if matches!(checkpoint.recovery_safety, crate::checkpoint::RecoverySafetyState::Invalid) {
+        if matches!(
+            checkpoint.recovery_safety,
+            crate::checkpoint::RecoverySafetyState::Invalid
+        ) {
             return RecoveryDecision::NoSafeRecovery;
         }
     }
@@ -145,7 +166,9 @@ pub fn decide_recovery(input: RecoveryInput<'_>) -> RecoveryDecision {
                     && &entry.attempt_id == input.attempt_id
             })
     });
-    let unresolved = input.journal.unresolved_actions(input.task_id, input.attempt_id);
+    let unresolved = input
+        .journal
+        .unresolved_actions(input.task_id, input.attempt_id);
     if unresolved.len() > 1 {
         return RecoveryDecision::RequireOutcomeReconciliation;
     }
@@ -170,9 +193,10 @@ pub fn decide_recovery(input: RecoveryInput<'_>) -> RecoveryDecision {
         if !reconciliation_matches {
             return RecoveryDecision::RequireOutcomeReconciliation;
         }
-        if input.reconciliation.is_some_and(|evidence| {
-            evidence.outcome == ReconciledOutcome::PartialSideEffect
-        }) {
+        if input
+            .reconciliation
+            .is_some_and(|evidence| evidence.outcome == ReconciledOutcome::PartialSideEffect)
+        {
             return RecoveryDecision::WaitForUser;
         }
     }
@@ -229,18 +253,17 @@ pub fn decide_recovery(input: RecoveryInput<'_>) -> RecoveryDecision {
 
     if input.failure.retryability == Retryability::Retryable
         && input.budget.retries_available()
-        && input
-            .routing
-            .current_model
-            .as_ref()
-            .is_some_and(|model| {
-                model.eligible_for(input.routing.zero_cost_lock, &input.budget.excluded_models)
-            })
+        && input.routing.current_model.as_ref().is_some_and(|model| {
+            model.eligible_for(input.routing.zero_cost_lock, &input.budget.excluded_models)
+        })
     {
         return RecoveryDecision::RetryCurrentModel;
     }
 
-    if matches!(input.failure.category, FailureCategory::InvalidRequest | FailureCategory::ContextLimitExceeded) {
+    if matches!(
+        input.failure.category,
+        FailureCategory::InvalidRequest | FailureCategory::ContextLimitExceeded
+    ) {
         return RecoveryDecision::FailTask;
     }
     if !input.budget.retries_available() && !input.budget.failovers_available() {
