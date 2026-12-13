@@ -185,6 +185,7 @@ window.Orbit.Enhancements = (function () {
     if (typeof st.layout.notifications.historyOpen !== 'boolean') st.layout.notifications.historyOpen = false;
     if (typeof st.layout.modelDisplayMode !== 'string') st.layout.modelDisplayMode = 'compact';
     if (typeof st.layout.agentPromptDraft !== 'string') st.layout.agentPromptDraft = '';
+    if (!st.layout.agentPromptDrafts || typeof st.layout.agentPromptDrafts !== 'object') st.layout.agentPromptDrafts = {};
     if (!Array.isArray(st.layout.recentCommands)) st.layout.recentCommands = [];
     if (typeof st.settings.petEnabled !== 'boolean') st.settings.petEnabled = true;
     if (!st.settings.petSize) st.settings.petSize = 'small';
@@ -338,6 +339,10 @@ window.Orbit.Enhancements = (function () {
       '<div class="notification-stack">' + (ns.dnd ? '' : visible.map(function (item) {
         return '<article class="notification-toast ' + notificationToneClass(item.tone) + '" role="status" aria-live="' + (item.tone === 'error' || item.tone === 'warning' || item.tone === 'action' ? 'assertive' : 'polite') + '"><div class="notification-content"><strong>' + Components.esc(item.tone === 'success' ? 'Success' : item.tone === 'warning' ? 'Warning' : item.tone === 'action' ? 'Action required' : item.tone === 'error' ? 'Error' : 'Info') + '</strong><span class="wrap-path">' + Components.esc(item.message) + '</span>' + (item.count > 1 ? '<span class="text-muted">×' + item.count + '</span>' : '') + (item.actionLabel ? '<button type="button" class="btn btn-compact" data-action="notification-action" data-target="' + Components.esc(item.action) + '">' + Components.esc(item.actionLabel) + '</button>' : '') + '</div><button type="button" class="icon-btn" data-action="dismiss-notification" data-id="' + Components.esc(item.id) + '" aria-label="Đóng thông báo">×</button></article>';
       }).join('')) + '</div>' + history;
+    var floatingToolbar = layer.querySelector('.notification-toolbar');
+    if (floatingToolbar) floatingToolbar.remove();
+    var floatingDnd = layer.querySelector('.notification-dnd');
+    if (floatingDnd) floatingDnd.remove();
     Array.prototype.forEach.call(layer.querySelectorAll('.notification-toast'), function (toast) {
       var closeButton = toast.querySelector('[data-action="dismiss-notification"]');
       var id = closeButton.getAttribute('data-id');
@@ -370,6 +375,31 @@ window.Orbit.Enhancements = (function () {
     return { label: 'Idle', tone: 'neutral', icon: '·' };
   }
 
+  var orbAssets = {
+    idle: 'assets/orb/orb_robot.gif',
+    working: 'assets/orb/orb_robot.gif',
+    approval: 'assets/orb/orb_robot.gif',
+    rateLimited: 'assets/orb/orb_robot.gif',
+    error: 'assets/orb/orb_robot.gif',
+    success: 'assets/orb/orb_robot.gif',
+    sleep: 'assets/orb/orb_robot.gif',
+    switching: 'assets/orb/orb_robot.gif'
+  };
+
+  function orbVisualStatus(st) {
+    if (document.hidden) return { key: 'sleep', label: 'Sleep', tone: 'neutral' };
+    if (st.failoverRunning) return { key: 'switching', label: 'Switching model', tone: 'info' };
+    var session = st.sessions.find(function (item) { return item.id === st.activeSessionId; });
+    var waitingApproval = session && session.steps && session.steps.some(function (step) { return step.state === 'Waiting approval'; });
+    if (session && (session.status === 'Waiting approval' || waitingApproval)) return { key: 'approval', label: 'Waiting approval', tone: 'warning' };
+    if (session && session.status === 'Rate limited') return { key: 'rateLimited', label: 'Rate limited', tone: 'error' };
+    if (session && session.status === 'Failed') return { key: 'error', label: 'Error', tone: 'error' };
+    if (session && ['Planning', 'Reading files', 'Editing files', 'Running tools', 'Testing', 'Restoring checkpoint'].indexOf(session.status) !== -1) return { key: 'working', label: 'Working', tone: 'info' };
+    if (session && session.status === 'Completed') return { key: 'success', label: 'Success', tone: 'success' };
+    if (st.toast && st.toast.tone === 'success') return { key: 'success', label: 'Success', tone: 'success' };
+    return { key: 'idle', label: 'Idle', tone: 'neutral' };
+  }
+
   function renderOrb() {
     var st = state();
     var orb = document.querySelector('.orb-companion');
@@ -377,17 +407,25 @@ window.Orbit.Enhancements = (function () {
       if (orb) orb.remove();
       return;
     }
+    var orbHost = document.querySelector('.agent-companion-row') || document.querySelector('.agent-panel:not(.is-collapsed)') || document.getElementById('app');
     if (!orb) {
       orb = document.createElement('div');
       orb.className = 'orb-companion';
-      document.getElementById('app').appendChild(orb);
     }
-    var status = orbStatus(st);
-    orb.className = 'orb-companion orb-' + status.tone + (st.settings.petAnimation && !st.settings.reducedMotion && !document.hidden ? ' orb-animated' : '');
+    if (orb.parentNode !== orbHost) orbHost.appendChild(orb);
+    var status = orbVisualStatus(st);
+    var animated = st.settings.petAnimation && !st.settings.reducedMotion && !document.hidden;
+    orb.className = 'orb-companion orb-' + status.tone + (animated ? ' orb-animated' : ' orb-static');
     orb.setAttribute('aria-label', 'Orb: ' + status.label);
     orb.innerHTML = '<div class="orb-robot" aria-hidden="true"><span class="orb-antenna"></span><span class="orb-face"><i></i><i></i></span><span class="orb-body"></span></div><div class="orb-label">Orb · ' + Components.esc(status.label) + '</div>';
+    orb.innerHTML = '<span class="orb-asset" aria-hidden="true"><img class="orb-mascot" src="' + (orbAssets[status.key] || orbAssets.idle) + '" alt=""></span><span class="orb-fallback" aria-hidden="true"></span><div class="orb-status-text">' + Components.esc(status.label) + '</div>';
+    var mascot = orb.querySelector('.orb-mascot');
+    if (mascot) mascot.addEventListener('error', function () { orb.classList.add('orb-asset-fallback'); mascot.hidden = true; });
     orb.style.setProperty('--orb-size', st.settings.petSize === 'large' ? '64px' : st.settings.petSize === 'medium' ? '52px' : '42px');
-    orb.style.right = st.layout.agentOpen || st.layout.agentPinned ? (st.layout.agentWidth + 28) + 'px' : '16px';
+    orb.style.removeProperty('position');
+    orb.style.removeProperty('top');
+    orb.style.removeProperty('right');
+    orb.style.removeProperty('bottom');
   }
 
   function renderPetSettings() {
@@ -504,12 +542,20 @@ window.Orbit.Enhancements = (function () {
   function onInput(e) {
     var target = e.target;
     if (!target || target.id !== 'agent-prompt-input') return;
+    var activeSessionId = state().activeSessionId;
     state().layout.agentPromptDraft = target.value;
+    state().layout.agentPromptDrafts[activeSessionId] = target.value;
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(function () { commit('draft'); draftTimer = null; }, 300);
   }
 
   function onKey(e) {
+    if (e.target && e.target.id === 'agent-prompt-input' && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      var form = e.target.closest('form[data-action="agent-submit"]');
+      if (form && typeof form.requestSubmit === 'function') form.requestSubmit();
+      return;
+    }
     var row = e.target && e.target.closest ? e.target.closest('[data-model-id]') : null;
     if (row && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
@@ -524,6 +570,7 @@ window.Orbit.Enhancements = (function () {
       Store.addAgentSession = function (prompt, addToQueue) {
         var result = addAgentSession(prompt, addToQueue);
         state().layout.agentPromptDraft = '';
+        state().layout.agentPromptDrafts[state().activeSessionId] = '';
         commit('draft');
         return result;
       };

@@ -517,6 +517,10 @@ dependencies = [
  "menu",
  "multi_buffer",
  "notifications",
+ "orbit_agent",
+ "orbit_core",
+ "orbit_models",
+ "orbit_tasks",
  "ordered-float 5.5.0",
  "parking_lot",
  "paths",
@@ -3102,6 +3106,7 @@ dependencies = [
  "http_client_tls",
  "log",
  "objc2-foundation 0.3.2",
+ "orbit_core",
  "parking_lot",
  "paths",
  "postage",
@@ -3644,6 +3649,7 @@ dependencies = [
  "log",
  "net",
  "oauth_callback_server",
+ "orbit_core",
  "parking_lot",
  "postage",
  "rand 0.9.4",
@@ -3695,6 +3701,7 @@ dependencies = [
  "log",
  "lsp",
  "node_runtime",
+ "orbit_core",
  "parking_lot",
  "paths",
  "pretty_assertions",
@@ -6156,6 +6163,7 @@ dependencies = [
  "lsp",
  "moka",
  "node_runtime",
+ "orbit_core",
  "parking_lot",
  "paths",
  "project",
@@ -7108,6 +7116,7 @@ dependencies = [
  "http_client",
  "itertools 0.14.0",
  "log",
+ "orbit_core",
  "parking_lot",
  "pretty_assertions",
  "rand 0.9.4",
@@ -11496,6 +11505,7 @@ dependencies = [
  "futures 0.3.34",
  "http_client",
  "log",
+ "orbit_core",
  "paths",
  "semver",
  "serde",
@@ -12545,9 +12555,30 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 name = "orbit_agent"
 version = "0.1.0"
 dependencies = [
+ "agent_skills",
+ "anyhow",
+ "context_server",
+ "futures 0.3.34",
+ "http_client",
+ "open_ai",
  "orbit_core",
  "orbit_models",
+ "orbit_store",
  "orbit_tasks",
+ "serde_json",
+ "sha2 0.10.9",
+ "smol",
+]
+
+[[package]]
+name = "orbit_cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "orbit_agent",
+ "orbit_core",
+ "orbit_store",
 ]
 
 [[package]]
@@ -12559,6 +12590,17 @@ name = "orbit_models"
 version = "0.1.0"
 dependencies = [
  "orbit_core",
+]
+
+[[package]]
+name = "orbit_store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures 0.3.34",
+ "serde",
+ "serde_json",
+ "sqlez",
 ]
 
 [[package]]
@@ -12838,6 +12880,9 @@ dependencies = [
  "const_format",
  "dirs",
  "ignore",
+ "orbit_core",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
  "util",
 ]
 
@@ -14203,6 +14248,7 @@ dependencies = [
  "lsp",
  "markdown",
  "node_runtime",
+ "orbit_core",
  "parking_lot",
  "path",
  "paths",
@@ -15267,6 +15313,7 @@ name = "release_channel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "orbit_core",
  "semver",
 ]
 
@@ -15283,6 +15330,7 @@ dependencies = [
  "futures 0.3.34",
  "gpui",
  "log",
+ "orbit_core",
  "parking_lot",
  "paths",
  "release_channel",
@@ -22863,6 +22911,7 @@ dependencies = [
  "node_runtime",
  "notifications",
  "onboarding",
+ "orbit_core",
  "outline",
  "outline_panel",
  "parking_lot",
@@ -23062,6 +23111,7 @@ dependencies = [
  "credentials_provider",
  "futures 0.3.34",
  "gpui",
+ "orbit_core",
  "paths",
  "release_channel",
  "serde_json",

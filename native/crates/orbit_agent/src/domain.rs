@@ -4,11 +4,12 @@ use crate::journal::ToolExecutionJournal;
 use crate::recovery::{RecoveryBudget, RecoveryDecision};
 use orbit_core::LocalFirstPolicy;
 use orbit_models::{
-    ModelKey, ModelRecord, ModelRegistry, QuotaObservation, RateLimitObservation, RoutingDecision,
-    RoutingRequest, RoutingState,
+    ModelKey, ModelRecord, ModelRegistry, PerformanceSample, PerformanceSummary, PerformanceUpdate,
+    QuotaObservation, RateLimitObservation, RegistryError, RoutingDecision, RoutingRequest,
+    RoutingState, UsageError, UsageEvent, UsageSummary, UsageUpdate,
 };
 use orbit_tasks::{
-    CancellationToken, ExecutionAttemptId, FailureReason, ReconciliationOutcome,
+    CancellationToken, ExecutionAttemptId, FailureReason, QueueReadModel, ReconciliationOutcome,
     ReconciliationToken, SequentialScheduler, SignalToken, TaskError, TaskId, TaskSnapshot,
     TaskSpec,
 };
@@ -18,6 +19,10 @@ use std::collections::BTreeSet;
 pub struct NetworkAttemptId(u64);
 
 impl NetworkAttemptId {
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
     pub const fn value(self) -> u64 {
         self.0
     }
@@ -60,6 +65,7 @@ pub enum DomainError {
     StaleCheckpoint,
     ModelNotEligible(ModelKey),
     BudgetExhausted,
+    Usage(UsageError),
     InvalidCoordinationState,
 }
 
@@ -167,6 +173,31 @@ impl DomainCoordinator {
         let _ = self.registry.update_rate_limit(observation);
     }
 
+    pub fn record_usage(&mut self, event: UsageEvent) -> Result<UsageUpdate, DomainError> {
+        self.registry
+            .record_usage(event)
+            .map_err(|error| match error {
+                RegistryError::Usage(error) => DomainError::Usage(error),
+                _ => DomainError::InvalidCoordinationState,
+            })
+    }
+
+    pub fn usage_summary(&self) -> Result<UsageSummary, DomainError> {
+        self.registry.usage().summary().map_err(DomainError::Usage)
+    }
+
+    pub fn record_performance(
+        &mut self,
+        key: ModelKey,
+        sample: PerformanceSample,
+    ) -> PerformanceUpdate {
+        self.registry.record_performance(key, sample)
+    }
+
+    pub fn performance_summary(&self, key: &ModelKey) -> PerformanceSummary {
+        self.registry.performance_summary(key)
+    }
+
     pub fn route(&self, request: &RoutingRequest) -> RoutingDecision {
         self.route_with_exclusions(request)
     }
@@ -189,6 +220,26 @@ impl DomainCoordinator {
 
     pub fn active_binding(&self) -> Option<RecoveryBinding> {
         self.binding.clone()
+    }
+
+    pub fn model_registry(&self) -> &ModelRegistry {
+        &self.registry
+    }
+
+    pub fn task_read_model(&self) -> QueueReadModel {
+        self.scheduler.read_model()
+    }
+
+    pub fn pause(&mut self, now_ms: u64) -> Result<(), DomainError> {
+        self.scheduler
+            .pause_active(now_ms)
+            .map_err(DomainError::from)
+    }
+
+    pub fn resume(&mut self, now_ms: u64) -> Result<(), DomainError> {
+        self.scheduler
+            .resume_active(now_ms)
+            .map_err(DomainError::from)
     }
 
     pub fn budget(&self) -> &RecoveryBudget {
@@ -250,7 +301,11 @@ impl DomainCoordinator {
     ) -> Result<(), DomainError> {
         self.scheduler
             .reconcile(token, outcome, now_ms)
-            .map_err(DomainError::from)
+            .map_err(DomainError::from)?;
+        if outcome != ReconciliationOutcome::Unresolved {
+            self.binding = None;
+        }
+        Ok(())
     }
 
     pub fn complete(&mut self, now_ms: u64) -> Result<(), DomainError> {

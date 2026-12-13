@@ -5,6 +5,7 @@
 use std::{env, str::FromStr, sync::LazyLock};
 
 use gpui::{App, Global};
+use orbit_core::APP_NAME;
 use semver::Version;
 
 const ZED_DOCS_URL: &str = "https://zed.dev/docs";
@@ -44,10 +45,10 @@ pub static RELEASE_CHANNEL: LazyLock<ReleaseChannel> =
 #[cfg(target_os = "windows")]
 pub fn app_identifier() -> &'static str {
     match *RELEASE_CHANNEL {
-        ReleaseChannel::Dev => "Zed-Editor-Dev",
-        ReleaseChannel::Nightly => "Zed-Editor-Nightly",
-        ReleaseChannel::Preview => "Zed-Editor-Preview",
-        ReleaseChannel::Stable => "Zed-Editor-Stable",
+        ReleaseChannel::Dev => "Orbit-Editor-Dev",
+        ReleaseChannel::Nightly => "Orbit-Editor-Nightly",
+        ReleaseChannel::Preview => "Orbit-Editor-Preview",
+        ReleaseChannel::Stable => "Orbit-Editor-Stable",
     }
 }
 
@@ -205,10 +206,10 @@ impl ReleaseChannel {
     /// Returns the display name for this [`ReleaseChannel`].
     pub fn display_name(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "Zed Dev",
-            ReleaseChannel::Nightly => "Zed Nightly",
-            ReleaseChannel::Preview => "Zed Preview",
-            ReleaseChannel::Stable => "Zed",
+            ReleaseChannel::Dev => "Orbit Dev",
+            ReleaseChannel::Nightly => "Orbit Nightly",
+            ReleaseChannel::Preview => "Orbit Preview",
+            ReleaseChannel::Stable => APP_NAME,
         }
     }
 
@@ -227,10 +228,10 @@ impl ReleaseChannel {
     /// This also has to match the bundle identifier for Zed on macOS.
     pub fn app_id(&self) -> &'static str {
         match self {
-            ReleaseChannel::Dev => "dev.zed.Zed-Dev",
-            ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
-            ReleaseChannel::Preview => "dev.zed.Zed-Preview",
-            ReleaseChannel::Stable => "dev.zed.Zed",
+            ReleaseChannel::Dev => "dev.orbit.Orbit-Dev",
+            ReleaseChannel::Nightly => "dev.orbit.Orbit-Nightly",
+            ReleaseChannel::Preview => "dev.orbit.Orbit-Preview",
+            ReleaseChannel::Stable => "dev.orbit.Orbit",
         }
     }
 

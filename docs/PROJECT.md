@@ -33,5 +33,6 @@
 - `docs/DECISIONS.md`: Các quyết định kỹ thuật, thiết kế và những hạng mục chờ quyết định.
 - `docs/design/`: Tài liệu thiết kế UI/UX.
 - `docs/architecture/`: Tài liệu kiến trúc hệ thống.
-- `docs/tasks/`: Đặc tả chi tiết các task.
-- `docs/reports/`: Báo cáo kết quả thực hiện từng task.
+- `docs/tasks/`: Đặc tả task đang active.
+- `docs/reports/`: Báo cáo active hoặc blocker hiện tại.
+- `docs/archive/tasks/`, `docs/archive/reports/`, `docs/archive/plans/`: Historical evidence, không đọc mặc định.

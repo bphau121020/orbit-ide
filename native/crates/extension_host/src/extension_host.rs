@@ -40,6 +40,7 @@ use language::{
     QueryFileContents, QueryFiles, Rope,
 };
 use node_runtime::NodeRuntime;
+use orbit_core::LocalFirstPolicy;
 use project::{ContextProviderWithTasks, Project};
 use release_channel::ReleaseChannel;
 use remote::{ConnectionState, RemoteClient, RemoteClientEvent};
@@ -446,6 +447,10 @@ impl ExtensionStore {
 
         // Immediately load all of the extensions in the initial manifest. If the
         // index needs to be rebuild, then enqueue
+        if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+            extension_index = ExtensionIndex::default();
+            extension_index_needs_rebuild = false;
+        }
         let load_initial_extensions = this.extensions_updated(extension_index, cx);
         let mut reload_future = None;
         if extension_index_needs_rebuild {
@@ -463,9 +468,11 @@ impl ExtensionStore {
 
         cx.spawn(async move |this, cx| {
             initial_index_load.await;
-            this.update(cx, |this, cx| this.auto_install_extensions(cx))
-                .ok();
-            this.update(cx, |this, cx| this.check_for_updates(cx)).ok();
+            if LocalFirstPolicy::automatic_downloads_enabled() {
+                this.update(cx, |this, cx| this.auto_install_extensions(cx))
+                    .ok();
+                this.update(cx, |this, cx| this.check_for_updates(cx)).ok();
+            }
         })
         .detach();
 
@@ -516,6 +523,9 @@ impl ExtensionStore {
             let reload_tx = this.reload_tx.clone();
             let installed_dir = this.installed_dir.clone();
             async move {
+                if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+                    return;
+                }
                 let (mut paths, _) = fs.watch(&installed_dir, FS_WATCH_LATENCY).await;
                 while let Some(events) = paths.next().await {
                     for event in events {

@@ -31,7 +31,7 @@ use walkdir::WalkDir;
 
 use std::io::IsTerminal;
 
-const URL_PREFIX: [&'static str; 5] = ["zed://", "http://", "https://", "file://", "ssh://"];
+const URL_PREFIX: [&'static str; 5] = ["orbit://", "http://", "https://", "file://", "ssh://"];
 
 struct Detect;
 
@@ -480,8 +480,11 @@ fn run() -> Result<()> {
 
     // Set custom data directory before any path operations
     let user_data_dir = args.user_data_dir.clone();
+    #[cfg(windows)]
+    paths::init_windows_profile(user_data_dir.as_deref(), release_channel::app_identifier())?;
+    #[cfg(not(windows))]
     if let Some(dir) = &user_data_dir {
-        paths::set_custom_data_dir(dir);
+        paths::set_custom_data_dir(dir).context("invalid Orbit user data directory")?;
     }
 
     #[cfg(target_os = "linux")]
@@ -543,7 +546,7 @@ fn run() -> Result<()> {
 
     let (server, server_name) =
         IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Zed spawn")?;
-    let url = format!("zed-cli://{server_name}");
+    let url = format!("orbit-cli://{server_name}");
 
     let open_behavior = if args.new {
         cli::OpenBehavior::AlwaysNew
@@ -1054,7 +1057,7 @@ mod flatpak {
 
     pub fn set_bin_if_no_escape(mut args: super::Args) -> super::Args {
         if env::var(NO_ESCAPE_ENV_NAME).is_ok()
-            && env::var("FLATPAK_ID").is_ok_and(|id| id.starts_with("dev.zed.Zed"))
+            && env::var("FLATPAK_ID").is_ok_and(|id| id.starts_with("dev.orbit.Orbit"))
             && args.zed.is_none()
         {
             args.zed = Some("/app/libexec/zed-editor".into());
@@ -1069,7 +1072,7 @@ mod flatpak {
         }
 
         if let Ok(flatpak_id) = env::var("FLATPAK_ID") {
-            if !flatpak_id.starts_with("dev.zed.Zed") {
+            if !flatpak_id.starts_with("dev.orbit.Orbit") {
                 return None;
             }
 
@@ -1130,7 +1133,9 @@ mod flatpak {
 #[cfg(target_os = "windows")]
 mod windows {
     use anyhow::Context;
-    use release_channel::app_identifier;
+    fn app_identifier() -> String {
+        paths::profile_identifier(release_channel::app_identifier(), paths::data_dir())
+    }
     use windows::{
         Win32::{
             Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GENERIC_WRITE, GetLastError},
@@ -1240,7 +1245,7 @@ mod windows {
 
                 // ../Zed.exe is the standard, lib/zed is for MSYS2, ./zed.exe is for the target
                 // directory in development builds.
-                let possible_locations = ["../Zed.exe", "../lib/zed/zed-editor.exe", "./zed.exe"];
+                let possible_locations = ["../Orbit.exe", "./orbit.exe"];
                 possible_locations
                     .iter()
                     .find_map(|p| dir.join(p).canonicalize().ok().filter(|path| path != &cli))

@@ -207,6 +207,9 @@ impl AgentRegistryStore {
     ///
     /// This will fetch the latest registry data and update the cache.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+            return;
+        }
         if self.pending_refresh.is_some() {
             return;
         }
@@ -267,6 +270,9 @@ impl AgentRegistryStore {
     /// updates without making too many network requests. The refresh is
     /// throttled to at most once per hour.
     pub fn refresh_if_stale(&mut self, cx: &mut Context<Self>) {
+        if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+            return;
+        }
         let should_refresh = self
             .last_refresh
             .map(|last| last.elapsed() >= REFRESH_THROTTLE_DURATION)

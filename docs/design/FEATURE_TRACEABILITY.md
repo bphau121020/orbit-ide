@@ -10,13 +10,13 @@ Ghi chú REBUILD-001: Native foundation đã được reconstruct từ official 
 
 Ghi chú RECOVERY-DOMAIN-001: Đã tạo domain source `orbit_agent` cho typed checkpoint, bounded tool journal, failure classification, deterministic failover/recovery decision, reconciliation evidence và context handoff. Chưa compile/test; không có provider API, agent runtime, persistence hoặc UI. Checkout hiện thiếu public source của `orbit_core`, `orbit_models` và `orbit_tasks`, nên integration được giữ ở boundary riêng và cần xác minh tại Home.
 
-Ghi chú ARCH-001: Đã hoàn tất điều tra kiến trúc (xem `docs/reports/ARCH-001.md`, trạng thái `PARTIAL`). Native Status giữ `NOT_STARTED` cho tất cả feature vì chưa có bằng chứng implement native; ARCH-001 chỉ xác định phương án và mapping subsystem, không triển khai source Orbit.
+Ghi chú ARCH-001: Đã hoàn tất điều tra kiến trúc (xem `docs/archive/reports/ARCH-001.md`, trạng thái `PARTIAL`). Native Status giữ `NOT_STARTED` cho tất cả feature vì chưa có bằng chứng implement native; ARCH-001 chỉ xác định phương án và mapping subsystem, không triển khai source Orbit.
 
-Ghi chú ARCH-002: Đã hoàn tất architecture specification (xem `docs/reports/ARCH-002.md`, trạng thái `PARTIAL`). Kiến trúc Option A (Fork Zed v1.31.0 + Orbit crates) đã được Product Owner quyết định. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify; ARCH-002 chỉ là specification, không triển khai source Orbit.
+Ghi chú ARCH-002: Đã hoàn tất architecture specification (xem `docs/archive/reports/ARCH-002.md`, trạng thái `PARTIAL`). Kiến trúc Option A (Fork Zed v1.31.0 + Orbit crates) đã được Product Owner quyết định. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify; ARCH-002 chỉ là specification, không triển khai source Orbit.
 
-Ghi chú CORE-001: Đã hoàn tất M0 — Orbit Fork Foundation (xem `docs/reports/CORE-001.md`, trạng thái `PARTIAL`). Đã tạo local fork tại `d:\projects\orbit_ide\native` và crate `orbit_core` với identity, version metadata, upstream revision, local-first policy, Zero Cost Lock default. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify; CORE-001 chỉ tạo foundation, không triển khai feature native.
+Ghi chú CORE-001: Đã hoàn tất M0 — Orbit Fork Foundation (xem `docs/archive/reports/CORE-001.md`, trạng thái `PARTIAL`). Đã tạo local fork tại `d:\projects\orbit_ide\native` và crate `orbit_core` với identity, version metadata, upstream revision, local-first policy, Zero Cost Lock default. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify; CORE-001 chỉ tạo foundation, không triển khai feature native.
 
-Ghi chú CORE-001-FIX: Đã hoàn tất Foundation Integration & Safety (xem `docs/reports/CORE-001-FIX.md`, trạng thái `PARTIAL`). Đã đổi `APP_NAME` từ "Zed" thành "Orbit" trong `crates/paths/src/paths.rs`, đổi binary name từ "zed" thành "orbit" trong `crates/zed/Cargo.toml`, thêm policy getter functions vào `orbit_core`. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify.
+Ghi chú CORE-001-FIX: Đã hoàn tất Foundation Integration & Safety (xem `docs/archive/reports/CORE-001-FIX.md`, trạng thái `PARTIAL`). Đã đổi `APP_NAME` từ "Zed" thành "Orbit" trong `crates/paths/src/paths.rs`, đổi binary name từ "zed" thành "orbit" trong `crates/zed/Cargo.toml`, thêm policy getter functions vào `orbit_core`. Native Status vẫn giữ `NOT_STARTED` cho tất cả feature vì chưa có source native compile hoặc runtime verify.
 
 Ghi chú AI-DOMAIN-001: Đã tạo domain source `orbit_models` cho registry, Zero Cost Lock, capability/context/quota hard filters và deterministic ranking. Chưa tích hợp UI/Gateway, chưa compile/test; các feature liên quan chỉ đạt `PARTIAL (DOMAIN SOURCE, UNVERIFIED)`.
 
@@ -27,6 +27,18 @@ Ghi chú AI-DOMAIN-002: Đã thêm domain source cho request/attempt tracking, p
 Ghi chú TASK-DOMAIN-001: Đã tạo domain source `orbit_tasks` cho typed lifecycle, dependency graph, deterministic sequential scheduler, attempt identity, cancellation/reconciliation safety và queue read model. Chưa compile/test; không có agent runtime, persistence hoặc UI.
 
 
+
+## UI-007 — AI-first conversation and change review addendum
+
+Prototype traceability: continuous conversation is primary in Agent Workspace; Ask/Agent/Plan/Queue mode selector defaults to Agent; persistent session history supports new/resume/stop/retry; mentions and attachments are synthetic affordances; compact tool activity is expandable inside assistant messages. Each simulated turn shows a changed-files card with additions/deletions, Agent vs pre-existing user origin, inline diff, Review Changes, scoped Undo, local Git status/history and explicit remote state. No commit/push is implied.
+
+Native/runtime follow-up remains design-only: IDE and standalone CLI share Agent Runtime, session store, ToolPermissionEngine and `SequentialScheduler`; the CLI command contract is in `AGENT_RUNTIME_SPEC.md`. Native status remains `NOT_STARTED`, and prototype synthetic data is not evidence of filesystem, Git, provider or tool execution.
+
+## NATIVE-UI-MAPPING-001 — CORE-002 native traceability addendum
+
+Route traceability is `FT-01` Welcome & Projects, `FT-02/03` Main Editor, `FT-04/05` Agent Workspace, `FT-06/07/18` Model Intelligence, `FT-08` AI Observatory, `FT-10/11/19` Task Workspace, `FT-12` Provider Manager, `FT-13` Skills & MCP and `FT-14` Settings. `FT-15/22` Command Palette and `FT-17` Notification Center are overlays; `FT-16` is shared shell/mode; `FT-20/21` cover Orb and EN/VI.
+
+Native evidence/ownership is `workspace::Workspace`/dock/notifications for shell and toast, `gpui::Focusable`/`FocusHandle` for focus, `command_palette::CommandPalette` for palette, `editor::Editor`, `terminal_view::TerminalView`, `project`, `git_ui` and language/LSP for preserved IDE functionality. Orbit views consume bounded projections from `DomainCoordinator`, `ContextAssembler`, `ModelRegistry`/Observatory and `SequentialScheduler`; they do not execute providers/tools. All CORE-002 Native Status remains `NOT_STARTED` until native compile/runtime evidence exists.
 
 | Feature ID | Requirement | Screen | Component | Interaction | Acceptance Criteria | Prototype Status | Native Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -55,3 +67,54 @@ Ghi chú TASK-DOMAIN-001: Đã tạo domain source `orbit_tasks` cho typed lifec
 | `FT-20` | Orb Companion local SVG và state mapping | Welcome, Agent | OrbCompanion | Enable/disable, size, animation, reduced motion | Một instance; không API/LLM; static fallback | `IMPLEMENTED (UI-005)` | `NOT_STARTED` |
 | `FT-21` | English/Vietnamese UI switching và persisted preference | Settings, All screens | LanguageSelector, TranslationLayer | Chọn language, reload | UI labels cập nhật; technical identifiers giữ nguyên | `IMPLEMENTED (UI-005-FIX)` | `NOT_STARTED` |
 | `FT-22` | Command Palette aliases, Quick Actions, recent commands | Command Palette | PaletteModal | Tìm alias, recent, keyboard execute | Alias match; recent ordering; keyboard path giữ nguyên | `IMPLEMENTED (UI-005-FIX)` | `NOT_STARTED` |
+## UI-011 — Monolith v2.0 visual traceability addendum
+
+Prototype visual status: `DRAFT_PENDING_VISUAL_APPROVAL`. v2 applies the approved requested canvas/sidebar/surface/border/text palette, signature gradient accent, Inter/JetBrains Mono role split, compact flat surfaces and conversation-first hierarchy across all existing routes and overlays. Existing UI-006 through UI-010 interactions, synthetic data boundaries, Orb fallback, notification settings, composer viewport guard, context/permission controls and review/CLI surfaces remain in scope.
+
+Native status remains unchanged: GPUI/Zed reuse and Orbit read-model bridge are design mappings only. Visual approval, browser responsive/DPI/accessibility/reduced-motion checks and native runtime evidence are not implied by static CSS/Node verification.
+
+## IDE-CORE-001 — Conventional IDE capability audit
+
+Audit boundary: targeted local Zed source and the existing prototype only. `INHERIT` means native Zed ownership is the default; `ADAPT` means Orbit needs a bridge/read model or policy boundary; `IMPLEMENT` means missing Orbit behavior; `UNVERIFIED` means source/prototype evidence is insufficient for a capability claim. No native capability is promoted to working status without HOME_MODE compile/runtime acceptance.
+
+| Capability | Actual upstream location | Prototype coverage | Orbit integration / classification | Native acceptance |
+| :--- | :--- | :--- | :--- | :--- |
+| File/folder create, rename, move, copy, delete | `project/src/project.rs`, `project/src/worktree_store.rs`, `fs/src/fs.rs`, workspace project/pane actions | Synthetic tree only; no real mutation | Reuse worktree/FS boundary, add permission revalidation; `ADAPT` | Mutations and cancellation preserve dirty buffers and journal intent |
+| Open file/folder, save, Save As, Save All, autosave | `project/src/project.rs`, `project/src/buffer_store.rs`, `language/src/buffer.rs` | Synthetic project/open route; no disk save | Reuse buffer/project lifecycle; `ADAPT` | Save lifecycle, autosave policy and restart restoration |
+| Text editing, selection, clipboard, undo/redo, multi-cursor | `editor/src/editor.rs`, `input.rs`, `selection.rs`, `selections_collection.rs`, `clipboard.rs`, `columnar_selection.rs` | Static highlighted editor; no real edit model | Native editor ownership; `INHERIT` | Editing, clipboard, multi-cursor and undo/redo |
+| Tabs, dirty state, split editors, navigation | `workspace/src/pane.rs`, `pane_group.rs`, `editor/src/split.rs`, `split_editor_view.rs`, `persistence.rs` | Synthetic tabs and shell navigation | Preserve pane/item identity; `INHERIT` | Tabs, splits, dirty prompts and restore |
+| Context menus and drag/drop | `editor/src/mouse_context_menu.rs`, `code_context_menus.rs`, workspace/pane input | Limited visual menus; no file drag/drop | Reuse GPUI input/focus and project targets; `ADAPT` | Pointer/keyboard parity and safe cancellation |
+| Keyboard shortcuts and customizable keybindings | `settings/src/keymap_file.rs`, `command_palette/src/command_palette.rs`, GPUI action/keymap | Partial shortcuts and palette aliases | Import VS Code defaults, preserve Orbit reservations; `ADAPT` | Keymap load, override and conflict report |
+| Command Palette and Quick Open | `command_palette/src/command_palette.rs`, `file_finder`, `fuzzy` | Palette synthetic; Quick Open absent | Reuse palette; adapt file finder; `ADAPT` | Ctrl+Shift+P, Ctrl+P, recents and focus restore |
+| Search/replace in file and workspace | `project/src/search.rs`, `project_search.rs`, `search/src/project_search.rs` | Synthetic fields; no file replacement | Reuse search engines; conflict-safe replace; `ADAPT` | Regex/case/whole-word, preview, replace-all rollback |
+| Terminal sessions, shell selection, Problems | `terminal_view/src/{terminal_view,terminal_panel}.rs`, `terminal/src/terminal.rs`, `diagnostics` | Synthetic lines and Problems tab | Reuse PTY/terminal/diagnostics; permission boundary; `ADAPT` | Multiple sessions, shell selection, resize and diagnostics navigation |
+| Git status, diff, staging, commit, branches, history | `project/src/git_store.rs`, `git/src/{status,repository}.rs`, `git_ui/src/{project_diff,git_graph,staged_diff}.rs` | Synthetic status/diff/stage/commit confirmation | Reuse Git boundary; explicit confirmation and ownership; `ADAPT` | Real status/diff/stage/commit/branch/history and conflicts |
+| LSP completion, diagnostics, formatting, code actions | `project/src/lsp_store.rs`, `language/src/{language_registry,diagnostic,buffer}.rs`, `editor/src/{completions,code_actions,diagnostics}.rs` | Synthetic editor/Problems only | Native LSP/editor; bounded AI context; `INHERIT + ADAPT` | Server lifecycle, completion, diagnostics and stale-result rejection |
+| Debugger, breakpoints, variables | `project/src/debugger/{dap_store,session,breakpoint_store}.rs`, `debugger_ui/src/debugger_ui.rs`, `dap/src` | Not represented | Reuse DAP/debugger UI; `INHERIT` | Launch/attach, breakpoints, stepping, scopes and cleanup |
+| Settings, themes, extensions, workspace restoration | `settings/src/{settings_store,keymap_file}.rs`, `extension`, `extensions_ui`, `workspace/src/persistence.rs` | Settings/theme synthetic; extensions/full restore absent | Reuse lifecycle; Orbit namespace and credential isolation; `ADAPT` | Persist/restore, theme/keymap, extension lifecycle and corruption recovery |
+| AI context integration with ordinary IDE actions | Orbit `orbit_agent::context`, `tool_permissions`, `gateway`; native editor/project/LSP/Git read models | Synthetic inspector/attachments; no native bridge | Add read-only adapters and dispatch checks; `IMPLEMENT` | Revision-bound context, mandatory preservation and no untrusted grants |
+
+Summary: 14 capability groups audited; primary classifications are 9 `ADAPT`, 3 `INHERIT`, 1 `INHERIT + ADAPT` (LSP), and 1 `IMPLEMENT` (AI-to-IDE bridge), with 0 `UNSUPPORTED`. Native runtime proof is 0 in OFFICE_MODE; filesystem mutation, Quick Open, debugger and all real integrations remain unverified rather than unsupported.
+
+## IDE-CORE-002-PREVIEW — Essential IDE interactions
+
+Prototype-only synthetic behavior now covers Explorer New File/New Folder/Refresh/Collapse All, expand/open/context menu/Rename/Delete/Copy Path/Add to Agent Context, duplicate-name validation, editable synthetic buffers, dirty tabs, Save/Save All, undo/redo, unsaved close confirmation, shared save/create commands, Quick Open (`Ctrl+P`) and text-input shortcut isolation. It never writes workspace files, invokes a shell or changes real Git state. Native status remains `DEFERRED_HOME`; these interactions require adapters to Zed project/worktree/buffer/editor and Orbit permission/context boundaries.
+
+VS Code-compatible defaults: `Ctrl+P` Quick Open, `Ctrl+Shift+P` Command Palette, `Ctrl+S` Save, `Ctrl+Shift+S` Save As, `Ctrl+K S` Save All, `Ctrl+F`/`Ctrl+H` file search/replace, `Ctrl+Shift+F`/`Ctrl+Shift+H` workspace search/replace, `F2` Rename, `Ctrl+W` close tab, `Ctrl+Tab` switch, `Ctrl+\\` split, `Ctrl+Shift+G` Source Control, `Ctrl+Shift+\`` new terminal, `F5`/`F9`/`F10`/`F11` debugger, `Ctrl+K Ctrl+S` keybindings. Existing Orbit reservations: `Ctrl+K` palette prefix, `Ctrl+B` sidebar, `Ctrl+Shift+A` Agent, `Ctrl+\`` bottom panel and `Alt+Up/Down` task reorder; conflicts require a keymap report and user overrides win.
+## UI-011 structural redesign addendum
+
+The v2 prototype is a composition redesign, not a palette-only change: Agent primary hierarchy now separates conversation scroll ownership from fixed shell/composer, reduces visible controls to mode/model/stop plus one overflow, adds inline plan checklist/tool activity/context chips, flattens changed-file review surfaces and keeps notification preferences exclusively in Settings. Existing 36 regression checks remain required; targeted UI-011 visual-system coverage adds 12 checks. Status remains `DRAFT_PENDING_VISUAL_APPROVAL`.
+## UI-011-FIX — Agentic UX refinement addendum
+
+Prototype refinement preserves the 48 prior checks and adds 12 targeted checks for Agent header/session controls, composer mode/model placement, default Agent sessions, compact send/stop actions, context removal/revision disclosure, wide-panel constraints, single conversation scroll, empty timeline suppression and Agent-associated Orb placement. Status remains `DRAFT_PENDING_VISUAL_APPROVAL`.
+## IDE-CORE-003-PREVIEW — Professional Code Editor Experience
+
+| Requirement | Prototype evidence | Native status |
+| :--- | :--- | :--- |
+| Syntax/token presentation | `components.js::editorHighlight`; Rust/HTML/CSS/TS/JSON/Python/Markdown/plaintext fixtures | Reuse pinned language/tree-sitter/semantic-token pipeline; no native port yet |
+| Editing and navigation | Editable synthetic textarea, tabs, per-file cursor/scroll state, line status, Tab indentation, undo/redo, Quick Open | Real buffer/selection/clipboard/multi-cursor/split integration DEFERRED_HOME |
+| Gutter and editor aids | Dynamic line numbers, active line, diagnostics/Git markers, bracket/color decoration, bounded fold controls, breadcrumbs | Native `Editor`, `DisplayMap`, folding, diagnostics, Git/blame and document symbols must own behavior |
+| Editor controls | Settings category supports font family/size/line height, line numbers, active line, brackets, colors, folding, breadcrumbs, Git gutter; inline blame/whitespace are explicitly native-only | Persisted native settings/keymap mapping DEFERRED_HOME |
+| Safety/performance | Escaped source, bounded 240K presentation input, no execution or filesystem write, silent input updates avoid full shell render | Large buffer, IME, native frame budget and event bridge DEFERRED_HOME |
+
+Synthetic UI PASS does not imply native editor PASS. Existing UI-007 through UI-011 and IDE-CORE-002 behavior remains in scope; no Design Freeze or visual approval is declared.

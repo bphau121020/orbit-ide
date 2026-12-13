@@ -149,7 +149,9 @@ impl NodeRuntime {
             None
         };
 
-        let instance = if options.allow_binary_download {
+        let instance = if options.allow_binary_download
+            && orbit_core::LocalFirstPolicy::automatic_downloads_enabled()
+        {
             let (log_level, why_using_managed) = match system_node_error {
                 Some(err @ DetectError::Other(_)) => (Level::Warn, err.to_string()),
                 Some(err @ DetectError::NotInPath(_)) => (Level::Info, err.to_string()),
@@ -223,6 +225,9 @@ impl NodeRuntime {
         subcommand: &str,
         args: &[&str],
     ) -> Result<Output> {
+        if !orbit_core::LocalFirstPolicy::automatic_downloads_enabled() {
+            anyhow::bail!("Disabled by Orbit policy");
+        }
         let http = self.0.lock().await.http.clone();
         self.instance()
             .await
@@ -247,6 +252,9 @@ impl NodeRuntime {
         subcommand: &str,
         args: &[&str],
     ) -> Result<NpmCommand> {
+        if !orbit_core::LocalFirstPolicy::automatic_downloads_enabled() {
+            anyhow::bail!("Disabled by Orbit policy");
+        }
         let http = self.0.lock().await.http.clone();
         self.instance()
             .await
@@ -264,6 +272,9 @@ impl NodeRuntime {
         name: &str,
         version_requirement: Option<&VersionReq>,
     ) -> Result<Version> {
+        if !orbit_core::LocalFirstPolicy::automatic_downloads_enabled() {
+            anyhow::bail!("Disabled by Orbit policy");
+        }
         let http = self.0.lock().await.http.clone();
         let instance = self.instance().await;
         let output = instance

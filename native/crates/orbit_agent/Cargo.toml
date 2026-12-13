@@ -6,9 +6,19 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+anyhow.workspace = true
+agent_skills.workspace = true
+context_server.workspace = true
+futures.workspace = true
+http_client.workspace = true
+open_ai.workspace = true
 orbit_core.workspace = true
 orbit_models.workspace = true
+orbit_store.workspace = true
 orbit_tasks.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smol.workspace = true
 
 [lib]
 path = "src/orbit_agent.rs"

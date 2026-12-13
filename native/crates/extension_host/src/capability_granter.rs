@@ -25,6 +25,10 @@ impl CapabilityGranter {
         desired_command: &str,
         desired_args: &[impl AsRef<str> + std::fmt::Debug],
     ) -> Result<()> {
+        anyhow::ensure!(
+            orbit_core::LocalFirstPolicy::background_execution_enabled(),
+            "Extension processes disabled by Orbit"
+        );
         self.manifest.allow_exec(desired_command, desired_args)?;
 
         let is_allowed = self
@@ -47,6 +51,10 @@ impl CapabilityGranter {
     }
 
     pub fn grant_download_file(&self, desired_url: &Url) -> Result<()> {
+        anyhow::ensure!(
+            orbit_core::LocalFirstPolicy::automatic_downloads_enabled(),
+            "Extension downloads disabled by Orbit"
+        );
         let is_allowed = self
             .granted_capabilities
             .iter()

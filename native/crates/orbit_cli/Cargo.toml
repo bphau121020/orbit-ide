@@ -1,0 +1,20 @@
+[package]
+name = "orbit_cli"
+version = "0.1.0"
+edition.workspace = true
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+orbit_agent.workspace = true
+orbit_core.workspace = true
+orbit_store.workspace = true
+
+[[bin]]
+name = "orbit"
+path = "src/main.rs"
+
+[lints]
+workspace = true

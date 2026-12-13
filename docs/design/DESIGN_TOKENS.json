@@ -94,6 +94,27 @@
     "aiPanel": { "defaultWidth": "360px", "minWidth": "280px", "maxWidth": "640px" },
     "bottomPanel": { "defaultHeight": "200px", "minHeight": "120px", "maxHeight": "480px" }
   },
+  "editor": {
+    "canvas": "#09090B",
+    "activeLine": "#191B23",
+    "gutter": "#101012",
+    "selection": "#264F78",
+    "syntax": {
+      "keyword": "#FF79C6",
+      "function": "#50FA7B",
+      "type": "#8BE9FD",
+      "string": "#F1FA8C",
+      "number": "#BD93F9",
+      "parameter": "#FFB86C",
+      "comment": "#8290A8",
+      "error": "#FF5555"
+    },
+    "fontFallback": ["JetBrains Mono", "Cascadia Code", "Consolas"],
+    "fontSize": "13.5px",
+    "lineHeight": "22px",
+    "syntheticPreview": true,
+    "nativeReuse": ["editor", "language", "theme", "settings"]
+  },
   "motion": {
     "standard": "300ms",
     "press": "80ms",

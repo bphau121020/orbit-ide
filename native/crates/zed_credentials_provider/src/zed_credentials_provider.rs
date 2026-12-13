@@ -63,6 +63,13 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
 }
 
 /// A credentials provider that stores credentials in the system keychain.
+fn scoped_key(url: &str) -> String {
+    orbit_core::credential_namespace(
+        url,
+        &paths::profile_identifier(release_channel::app_identifier(), paths::data_dir()),
+    )
+}
+
 struct KeychainCredentialsProvider;
 
 impl CredentialsProvider for KeychainCredentialsProvider {
@@ -71,7 +78,7 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>> {
-        async move { cx.update(|cx| cx.read_credentials(url)).await }.boxed_local()
+        async move { cx.update(|cx| cx.read_credentials(&scoped_key(url))).await }.boxed_local()
     }
 
     fn write_credentials<'a>(
@@ -82,7 +89,7 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
         async move {
-            cx.update(move |cx| cx.write_credentials(url, username, password))
+            cx.update(move |cx| cx.write_credentials(&scoped_key(url), username, password))
                 .await
         }
         .boxed_local()
@@ -97,8 +104,10 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<bool>> + 'a>> {
         async move {
-            cx.update(move |cx| cx.write_credentials_if_not_exists(url, username, password))
-                .await
+            cx.update(move |cx| {
+                cx.write_credentials_if_not_exists(&scoped_key(url), username, password)
+            })
+            .await
         }
         .boxed_local()
     }
@@ -108,7 +117,11 @@ impl CredentialsProvider for KeychainCredentialsProvider {
         url: &'a str,
         cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
-        async move { cx.update(move |cx| cx.delete_credentials(url)).await }.boxed_local()
+        async move {
+            cx.update(move |cx| cx.delete_credentials(&scoped_key(url)))
+                .await
+        }
+        .boxed_local()
     }
 }
 
@@ -151,11 +164,12 @@ impl CredentialsProvider for DevelopmentCredentialsProvider {
         url: &'a str,
         _cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>> {
+        let key = scoped_key(url);
         async move {
             Ok(self
                 .load_credentials()
                 .unwrap_or_default()
-                .get(url)
+                .get(&key)
                 .cloned())
         }
         .boxed_local()
@@ -168,9 +182,10 @@ impl CredentialsProvider for DevelopmentCredentialsProvider {
         password: &'a [u8],
         _cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        let key = scoped_key(url);
         async move {
             let mut credentials = self.load_credentials().unwrap_or_default();
-            credentials.insert(url.to_string(), (username.to_string(), password.to_vec()));
+            credentials.insert(key, (username.to_string(), password.to_vec()));
 
             self.save_credentials(&credentials)
         }
@@ -182,9 +197,10 @@ impl CredentialsProvider for DevelopmentCredentialsProvider {
         url: &'a str,
         _cx: &'a AsyncApp,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        let key = scoped_key(url);
         async move {
             let mut credentials = self.load_credentials()?;
-            credentials.remove(url);
+            credentials.remove(&key);
 
             self.save_credentials(&credentials)
         }

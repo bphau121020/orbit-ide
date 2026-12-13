@@ -1,5 +1,28 @@
 # HOME_BUILD_GUIDE — CORE-001
 
+## M0-HOME-001-FINAL result
+
+CMake/Ninja and the standard MSVC/SDK tools are ready, but Spectre runtime libraries are not actually usable: the strict `msvc_spectre_libs` fixture cannot find `VC\Tools\MSVC\14.44.35207\lib\spectre\x64`. Do not start the native baseline build until that fixture passes.
+
+## Proposed M0-HOME-002 command
+
+Run from an x64 Visual Studio Developer Command Prompt in `D:\projects\orbit_ide\native`, with the pinned toolchain and D: target output:
+
+```cmd
+cargo +1.100.0-x86_64-pc-windows-msvc --config .cargo/bundle-config.toml build --release --package zed --target x86_64-pc-windows-msvc --locked -j 1
+```
+
+Expected package/binary/profile: package `zed`, binary `zed.exe`, release profile. Expected artifact: `D:\projects\orbit_ide\native\target\x86_64-pc-windows-msvc\release\zed.exe`.
+
+## HOME-MODE-001 current reactivation
+
+- Rust MSVC pinned toolchain is now complete: `rustfmt`, `clippy`, `rust-analyzer`, `rust-src`, `wasm32-wasip2`, `wasm32-unknown-unknown` and `x86_64-unknown-linux-musl` are installed.
+- Run native Cargo commands from an x64 VS Developer Command Prompt. The verified command set uses `cargo +1.100.0-x86_64-pc-windows-msvc` and `-j 2`.
+- Targeted four-crate metadata/check/test/fmt/clippy passed on MSVC; 99 tests passed and no doc-test failed.
+- CMake and Spectre libraries are still required for the full pinned native workspace. A non-elevated VS Installer modify attempt returned exit 1 and did not add either component.
+- Owner must run VS Installer elevated to add `Microsoft.VisualStudio.Component.VC.CMake.Project` and `Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre`; do not change global PATH/registry or global Rust default as a workaround.
+- Do not start full native application build or launch until that prerequisite gate is closed.
+
 ## M0-HOME-001 current gate
 
 The current task is an audit gate, not a native build instruction. Do not use the historical installation steps below as evidence that the current host is ready. Current result: `BLOCKED_PENDING_SYSTEM_PREREQUISITES`.

@@ -129,6 +129,10 @@ impl ToolExecutionJournal {
         Ok(())
     }
 
+    pub fn restore(&mut self, record: ToolActionRecord) -> Result<(), JournalError> {
+        self.record(record)
+    }
+
     pub fn transition(
         &mut self,
         action_id: &ActionId,

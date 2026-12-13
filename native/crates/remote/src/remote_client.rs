@@ -388,6 +388,9 @@ pub async fn connect(
     delegate: Arc<dyn RemoteClientDelegate>,
     cx: &mut AsyncApp,
 ) -> Result<Arc<dyn RemoteConnection>> {
+    if !orbit_core::LocalFirstPolicy::remote_development_enabled() {
+        anyhow::bail!("Disabled by Orbit policy");
+    }
     cx.update(|cx| {
         cx.update_default_global(|pool: &mut ConnectionPool, cx| {
             pool.connect(connection_options.clone(), None, delegate.clone(), cx)

@@ -13,4 +13,5 @@ doctest = false
 
 [dependencies]
 gpui.workspace = true
+orbit_core.workspace = true
 semver.workspace = true

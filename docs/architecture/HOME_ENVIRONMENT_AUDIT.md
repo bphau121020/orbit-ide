@@ -1,5 +1,23 @@
 # HOME_ENVIRONMENT_AUDIT — REBUILD-001
 
+## M0-HOME-001-FINAL — 2026-12-12
+
+- VS 2022 Community 17.14.45 is complete/launchable; x64 DevCmd resolves MSVC 19.44.35230, link 14.44.35230.0, RC 10.0.10011.16384 and MT.
+- CMake 3.31.6-msvc6 and Ninja 1.12.1 are available; CMake configure/build fixture passed on D:.
+- `vswhere` reports the Spectre component, but `lib\spectre\x64` is absent under MSVC 14.44.35207. Strict `msvc_spectre_libs` fixture failed, so this is the remaining readiness blocker.
+- RAM snapshot: 16,170,264 KB visible; 3,304,820 KB free (~3.15 GiB). Pagefile: 8,956 MB allocated, 2,240 MB current, 2,248 MB peak.
+- Volumes: C: 150 GiB total / 12.8 GiB free; D: 223.6 GiB / 157.0 GiB free; E: 326.4 GiB / 114.7 GiB free.
+- Cache/output sizes: Cargo registry ~1.82 GiB; pinned MSVC toolchain ~1.15 GiB; `native/target` ~445 MiB; `.tmp` ~259 MiB.
+- Resource policy: keep artifacts on D: and start native build with one Cargo job; increase to two only after observing memory headroom.
+
+## HOME-MODE-001 current reactivation — 2026-12-12
+
+- Rust `1.100.0-x86_64-pc-windows-msvc`: components `rustfmt`, `clippy`, `rust-analyzer`, `rust-src` and targets `wasm32-wasip2`, `wasm32-unknown-unknown`, `x86_64-unknown-linux-musl` are now installed.
+- VS 2022 Community 17.14.45, MSVC 14.44.35207 and Windows SDK 10.0.26100.0 remain operational through x64 `VsDevCmd.bat`; C/C++/resource/Rust probes pass.
+- CMake and C++ Spectre libraries remain absent after a non-elevated VS Installer modify attempt; no registry/PATH/global Rust default change was made.
+- Targeted MSVC domain verification passes with 2 jobs: metadata/check/test/fmt/clippy; 99 tests pass, 0 fail/ignored, doc-tests 0.
+- Full native application build is intentionally outside HOME-MODE-001 and remains blocked until CMake/Spectre prerequisites are resolved.
+
 ## M0-HOME-001 current audit — 2026-12-09
 
 This section is the current environment authority. The REBUILD-001 section below is historical and is preserved unchanged.

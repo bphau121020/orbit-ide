@@ -12,7 +12,7 @@ window.Orbit.MockData = {
       name: 'src',
       type: 'folder',
       parentId: null,
-      children: ['file-main-rs', 'file-router-rs', 'file-queue-rs']
+      children: ['file-main-rs', 'file-router-rs', 'file-queue-rs', 'file-page-html', 'file-theme-css', 'file-agent-ts', 'file-script-py', 'file-notes-txt']
     },
     {
       id: 'dir-docs',
@@ -50,6 +50,26 @@ window.Orbit.MockData = {
       gitStatus: 'A',
       language: 'rust',
       content: 'pub struct TaskNode {\n    pub id: &\'static str,\n    pub priority: u8,\n    pub blocked_by: Option<&\'static str>,\n}\n\npub fn can_start(node: &TaskNode, completed: &[&str]) -> bool {\n    match node.blocked_by {\n        Some(dep) => completed.contains(&dep),\n        None => true,\n    }\n}'
+    },
+    {
+      id: 'file-page-html', name: 'page.html', path: 'src/page.html', type: 'file', parentId: 'dir-src', gitStatus: 'A', language: 'html',
+      content: '<main class="orb-shell">\n  <h1>Orbit <span>Agent</span></h1>\n  <button data-state="ready">Start session</button>\n</main>'
+    },
+    {
+      id: 'file-theme-css', name: 'theme.css', path: 'src/theme.css', type: 'file', parentId: 'dir-src', gitStatus: 'M', language: 'css',
+      content: ':root {\n  --canvas: #09090B;\n  --accent: rgb(56, 189, 248);\n}\n\n.orb-shell {\n  color: #E4E4E7;\n  background: var(--canvas);\n}'
+    },
+    {
+      id: 'file-agent-ts', name: 'agent.ts', path: 'src/agent.ts', type: 'file', parentId: 'dir-src', gitStatus: 'M', language: 'typescript',
+      content: 'type Session = { id: string; active: boolean };\n\nexport function start(session: Session): string {\n  return `session:${session.id}`;\n}'
+    },
+    {
+      id: 'file-script-py', name: 'script.py', path: 'src/script.py', type: 'file', parentId: 'dir-src', gitStatus: '', language: 'python',
+      content: 'def summarize(items):\n    """Bounded synthetic helper."""\n    return [item.strip() for item in items if item]\n\nprint(summarize(["Orbit", "Agent"]))'
+    },
+    {
+      id: 'file-notes-txt', name: 'notes.txt', path: 'src/notes.txt', type: 'file', parentId: 'dir-src', gitStatus: '', language: 'plaintext',
+      content: 'Orbit synthetic editor fixture\nPlain text remains readable and editable.\nNo workspace file is changed.'
     },
     {
       id: 'file-status-md',
@@ -176,6 +196,22 @@ window.Orbit.MockData = {
     reducedMotion: false,
     editorTabSize: 4,
     editorWordWrap: false,
+    editorFontFamily: 'JetBrains Mono',
+    editorFontSize: 13.5,
+    editorLineHeight: 22,
+    editorLineNumbers: 'absolute',
+    editorActiveLine: true,
+    editorCursorShape: 'line',
+    editorCursorBlink: true,
+    editorSyntaxTheme: 'Monolith Dark',
+    editorRainbowIndent: true,
+    editorBracketMatching: true,
+    editorColorDecorators: 'swatches',
+    editorFolding: true,
+    editorBreadcrumbs: true,
+    editorGitGutter: true,
+    editorInlineBlame: false,
+    editorRenderWhitespace: false,
     autoCheckpoint: true,
     collapseOutputByDefault: true,
     routingMode: 'Auto',

@@ -644,6 +644,9 @@ impl AgentServerStore {
         &mut self,
         name: &AgentId,
     ) -> Option<&mut (dyn ExternalAgentServer + 'static)> {
+        if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+            return None;
+        }
         self.external_agents
             .get_mut(name)
             .map(|entry| entry.server.as_mut())

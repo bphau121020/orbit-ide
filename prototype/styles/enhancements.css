@@ -44,9 +44,13 @@
 .notification-layer {
   position: fixed;
   right: 16px;
-  bottom: 34px;
-  z-index: 30;
+  top: calc(var(--title-bar-height) + var(--space-2));
+  bottom: auto;
+  z-index: 40;
   width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--title-bar-height) - var(--status-bar-height) - var(--space-6));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -159,11 +163,9 @@
 .notice-dot.notice-error { background: var(--status-error); }
 
 .orb-companion {
-  position: fixed;
-  right: 16px;
-  bottom: 46px;
-  z-index: 22;
-  width: 86px;
+  position: static;
+  width: auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -368,6 +370,56 @@
   justify-content: flex-start;
 }
 
+.orb-asset,
+.orb-fallback {
+  width: var(--orb-size);
+  height: var(--orb-size);
+  display: block;
+  position: relative;
+}
+
+.orb-mascot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.orb-fallback {
+  display: none;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 5px var(--bg-surface);
+}
+
+.orb-static .orb-asset,
+.orb-asset-fallback .orb-asset {
+  display: none;
+}
+
+.orb-static .orb-fallback,
+.orb-asset-fallback .orb-fallback {
+  display: block;
+}
+
+.orb-status-text {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.orb-animated .orb-asset {
+  animation: orb-breathe 2.2s ease-in-out 2;
+}
+
+.is-document-hidden .orb-animated .orb-asset {
+  animation-play-state: paused;
+}
+
 @media (max-width: 980px) {
   .workspace-mode-select,
   .title-bar-right .icon-btn[data-action="toggle-activity-expanded"] {
@@ -375,10 +427,7 @@
   }
 
   .orb-companion {
-    right: 10px;
-    bottom: 34px;
-    transform: scale(0.86);
-    transform-origin: bottom right;
+    transform: none;
   }
 }
 
@@ -387,3 +436,14 @@
     animation: none;
   }
 }
+
+.notification-layer {
+  right: 14px;
+  width: min(340px, calc(100vw - 28px));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+.notification-toast,
+.notification-history { background: var(--bg-elevated); border-color: var(--border-default); }
+.orb-companion { position: static; width: auto; opacity: 0.94; }
+.orb-status-text { color: var(--text-secondary); }
+.orb-asset, .orb-fallback { filter: drop-shadow(0 6px 16px rgba(56, 189, 248, 0.14)); }

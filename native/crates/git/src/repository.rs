@@ -2867,6 +2867,9 @@ impl GitRepository for RealGitRepository {
         env: Arc<HashMap<String, String>>,
         cx: AsyncApp,
     ) -> BoxFuture<'_, Result<RemoteCommandOutput>> {
+        if !orbit_core::LocalFirstPolicy::git_remote_enabled() {
+            return Box::pin(async { anyhow::bail!("Git remote disabled by Orbit") });
+        }
         let working_directory = self.command_directory();
         let git_directory = self.path();
         let executor = cx.background_executor().clone();
@@ -2909,6 +2912,9 @@ impl GitRepository for RealGitRepository {
         env: Arc<HashMap<String, String>>,
         cx: AsyncApp,
     ) -> BoxFuture<'_, Result<RemoteCommandOutput>> {
+        if !orbit_core::LocalFirstPolicy::git_remote_enabled() {
+            return Box::pin(async { anyhow::bail!("Git remote disabled by Orbit") });
+        }
         let working_directory = self.command_directory();
         let git_directory = self.path();
         let executor = cx.background_executor().clone();
@@ -2948,6 +2954,9 @@ impl GitRepository for RealGitRepository {
         env: Arc<HashMap<String, String>>,
         cx: AsyncApp,
     ) -> BoxFuture<'_, Result<RemoteCommandOutput>> {
+        if !orbit_core::LocalFirstPolicy::git_remote_enabled() {
+            return Box::pin(async { anyhow::bail!("Git remote disabled by Orbit") });
+        }
         let working_directory = self.command_directory();
         let git_directory = self.path();
         let remote_name = format!("{}", fetch_options);

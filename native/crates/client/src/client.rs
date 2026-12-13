@@ -28,6 +28,7 @@ use futures::{
 };
 use gpui::{App, AsyncApp, Entity, Global, Task, TaskExt, WeakEntity, actions};
 use http_client::{HttpClient, HttpClientWithUrl, http, read_proxy_from_env};
+use orbit_core::credential_namespace;
 use parking_lot::{Mutex, RwLock};
 use postage::watch;
 use proxy::{connect_proxy_stream, excluded_from_proxy};
@@ -368,7 +369,11 @@ impl ClientCredentialsProvider {
     /// Returns the key used for credential storage in the system keychain.
     fn credentials_url(&self, cx: &AsyncApp) -> Result<String> {
         let from_settings = cx.update(|cx| ClientSettings::get_global(cx).credentials_url.clone());
-        Ok(from_settings.unwrap_or(self.server_url(cx)?))
+        let server_url = from_settings.unwrap_or(self.server_url(cx)?);
+        Ok(credential_namespace(
+            &server_url,
+            release_channel::RELEASE_CHANNEL_NAME.as_str(),
+        ))
     }
 
     /// Reads the credentials from the provider.
@@ -874,6 +879,9 @@ impl Client {
         try_provider: bool,
         cx: &AsyncApp,
     ) -> Result<Credentials> {
+        if !orbit_core::LocalFirstPolicy::cloud_enabled() {
+            anyhow::bail!("Disabled by Orbit policy");
+        }
         let is_reauthenticating = if self.status().borrow().is_signed_out() {
             self.set_status(Status::Authenticating, cx);
             false
@@ -973,6 +981,9 @@ impl Client {
     /// The connection is re-established with exponential backoff if it drops or fails to
     /// establish.
     fn connect_to_cloud(self: &Arc<Self>, cx: &AsyncApp) {
+        if !orbit_core::LocalFirstPolicy::cloud_enabled() {
+            return;
+        }
         let this = self.clone();
         let task = cx.spawn(async move |cx| {
             #[cfg(any(test, feature = "test-support"))]
@@ -1321,6 +1332,11 @@ impl Client {
         cx: &AsyncApp,
     ) -> Task<Result<Connection, EstablishConnectionError>> {
         let release_channel = cx.update(|cx| ReleaseChannel::try_global(cx));
+        if !orbit_core::LocalFirstPolicy::collaboration_enabled() {
+            return Task::ready(Err(EstablishConnectionError::Other(anyhow::anyhow!(
+                "Collaboration disabled by Orbit"
+            ))));
+        }
         let app_version = cx.update(|cx| AppVersion::global(cx).to_string());
 
         let http = self.http.clone();
@@ -1918,13 +1934,12 @@ impl ProtoClient for Client {
     }
 }
 
-/// prefix for the zed:// url scheme
-pub const ZED_URL_SCHEME: &str = "zed";
+pub const ORBIT_URL_SCHEME: &str = "orbit";
 
 /// A parsed Zed link that can be handled internally by the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZedLink {
-    /// Join a channel: `zed.dev/channel/channel-name-123` or `zed://channel/channel-name-123`
+    /// Join a channel: `zed.dev/channel/channel-name-123` or `orbit://channel/channel-name-123`
     Channel { channel_id: u64 },
     /// Open channel notes: `zed.dev/channel/channel-name-123/notes` or with heading `notes#heading`
     ChannelNotes {
@@ -1944,7 +1959,7 @@ pub fn parse_zed_link(link: &str, cx: &App) -> Option<ZedLink> {
         .strip_prefix(server_url)
         .and_then(|result| result.strip_prefix('/'))
         .or_else(|| {
-            link.strip_prefix(ZED_URL_SCHEME)
+            link.strip_prefix(ORBIT_URL_SCHEME)
                 .and_then(|result| result.strip_prefix("://"))
         })?;
 

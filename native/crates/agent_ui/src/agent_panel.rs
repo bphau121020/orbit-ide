@@ -39,6 +39,8 @@ use crate::ExpandMessageEditor;
 use crate::ManageProfiles;
 use crate::agent_connection_store::AgentConnectionStore;
 use crate::completion_provider::{AgentContextSelection, AgentContextSource};
+use crate::orbit_management::OrbitManagementPanel;
+use crate::orbit_workspace::{OrbitAgentWorkspaceReadModel, OrbitWorkspaceMode};
 use crate::terminal_thread_metadata_store::{
     TerminalThreadMetadata, TerminalThreadMetadataStore, compose_terminal_thread_title,
     normalize_terminal_custom_title, terminal_title_without_prefix,
@@ -61,6 +63,7 @@ use crate::{
 use agent_settings::AgentSettings;
 use ai_onboarding::AgentPanelOnboarding;
 use anyhow::{Context as _, Result, anyhow};
+use async_channel::{Receiver, Sender};
 #[cfg(feature = "audio")]
 use audio::{Audio, Sound};
 use chrono::{DateTime, Utc};
@@ -70,6 +73,10 @@ use collections::HashMap;
 use editor::{Editor, MultiBuffer};
 use extension_host::ExtensionStore;
 use feature_flags::{CreateThreadToolFeatureFlag, FeatureFlagAppExt as _};
+use orbit_agent::{
+    AgentMode, AgentRuntimeWorker, FileMetadata, RuntimeCommand, RuntimeWorkerConfig,
+    ToolOperation, ToolOutcome, ToolResult, ToolValue, WorkspaceBoundary, content_revision,
+};
 
 use fs::Fs;
 use futures::FutureExt as _;
@@ -79,12 +86,13 @@ use gpui::{
     PlatformDisplay, Subscription, Task, TaskExt, WeakEntity, WindowHandle, prelude::*,
     pulsating_between,
 };
-use language::LanguageRegistry;
+use language::{DiskState, LanguageRegistry};
 use language_model::LanguageModelRegistry;
 use notifications::status_toast::StatusToast;
 use project::{Project, ProjectPath, Worktree};
 use settings::{NotifyWhenAgentWaiting, Settings, SettingsStore, update_settings_file};
 
+use crate::orbit_buffer_bridge::{NativeBufferBridge, NativeBufferRequest};
 use search::{BufferSearchBar, buffer_search::Deploy as DeployBufferSearch};
 use terminal::Event as TerminalEvent;
 #[cfg(any(test, feature = "test-support"))]
@@ -1261,11 +1269,219 @@ pub struct AgentPanel {
     _settings_subscription: Subscription,
     retained_thread_subscriptions: HashMap<ThreadId, Subscription>,
     last_context_source: Option<AgentContextSource>,
+    orbit_workspace: OrbitAgentWorkspaceReadModel,
+    orbit_management: Entity<OrbitManagementPanel>,
+    orbit_management_open: bool,
+    orbit_runtime: AgentRuntimeWorker,
+    _native_buffer_sender: Sender<NativeBufferRequest>,
 
     is_active: bool,
 }
 
 impl AgentPanel {
+    fn start_native_buffer_bridge(
+        &mut self,
+        receiver: Receiver<NativeBufferRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        let weak_panel = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| -> Result<()> {
+            while let Ok(request) = receiver.recv().await {
+                let NativeBufferRequest {
+                    operation,
+                    response,
+                } = request;
+                let task = match weak_panel.update(cx, |panel, cx| {
+                    panel.execute_native_buffer_operation(operation, cx)
+                }) {
+                    Ok(task) => task,
+                    Err(_) => break,
+                };
+                let result = task.await.unwrap_or_else(|error| {
+                    ToolResult::failure(
+                        ToolOutcome::Failed,
+                        format!("native buffer operation failed: {error:#}"),
+                    )
+                });
+                let _ = response.send(result).await;
+            }
+            Ok(())
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn execute_native_buffer_operation(
+        &self,
+        operation: ToolOperation,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ToolResult>> {
+        let project = self.project.clone();
+        cx.spawn(async move |_, cx| {
+            let path = match &operation {
+                ToolOperation::ReadFile { path }
+                | ToolOperation::InspectMetadata { path }
+                | ToolOperation::EditFile { path, .. }
+                | ToolOperation::ApplyPatch { path, .. }
+                | ToolOperation::Delete { path } => path.clone(),
+                ToolOperation::CreateFile { path, .. }
+                | ToolOperation::CreateDirectory { path } => path.clone(),
+                ToolOperation::Rename { .. }
+                | ToolOperation::ListDirectory { .. }
+                | ToolOperation::SearchFiles { .. }
+                | ToolOperation::SearchText { .. }
+                | ToolOperation::ExecuteCommand(_)
+                | ToolOperation::InspectDiagnostics { .. }
+                | ToolOperation::GitStatus { .. }
+                | ToolOperation::GitDiff { .. } => {
+                    return Ok(ToolResult::failure(
+                        ToolOutcome::Unavailable,
+                        "native operation is not supported by the production buffer bridge",
+                    ));
+                }
+            };
+
+            if let ToolOperation::CreateFile { contents, .. } = &operation {
+                let (worktree, relative_path) = project
+                    .read_with(cx, |project, cx| project.find_worktree(&path, cx))
+                    .ok_or_else(|| anyhow!("path is outside an open native worktree"))?;
+                let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+                worktree
+                    .update(cx, |worktree, cx| {
+                        worktree.create_entry(
+                            relative_path.clone(),
+                            false,
+                            Some(contents.as_bytes().to_vec()),
+                            cx,
+                        )
+                    })
+                    .await?;
+                let project_path = ProjectPath {
+                    worktree_id,
+                    path: relative_path,
+                };
+                let buffer = project
+                    .update(cx, |project, cx| project.open_buffer(project_path, cx))
+                    .await?;
+                let text =
+                    buffer.read_with(cx, |buffer, _| buffer.snapshot().text_with_line_endings());
+                return Ok(ToolResult::success(
+                    "file created through native buffer coordinator",
+                    ToolValue::Bytes {
+                        size: text.len(),
+                        sha256: content_revision(&text),
+                    },
+                ));
+            }
+
+            let project_path = project
+                .read_with(cx, |project, cx| project.find_project_path(&path, cx))
+                .ok_or_else(|| anyhow!("path is outside an open native worktree"))?;
+            let buffer = project
+                .update(cx, |project, cx| project.open_buffer(project_path, cx))
+                .await?;
+            let (text, dirty, external_change) = buffer.read_with(cx, |buffer, _| {
+                let disk_changed = match buffer.file().map(|file| file.disk_state()) {
+                    Some(DiskState::Present { mtime, .. }) => buffer.saved_mtime() != Some(mtime),
+                    Some(DiskState::Deleted) => true,
+                    _ => false,
+                };
+                (
+                    buffer.snapshot().text_with_line_endings(),
+                    buffer.is_dirty(),
+                    disk_changed,
+                )
+            });
+
+            match operation {
+                ToolOperation::ReadFile { .. } => Ok(ToolResult::success(
+                    "file read through native buffer coordinator",
+                    ToolValue::Text(text),
+                )),
+                ToolOperation::InspectMetadata { path } => Ok(ToolResult::success(
+                    "metadata inspected through native buffer coordinator",
+                    ToolValue::Metadata(FileMetadata {
+                        path: path.display().to_string(),
+                        size: text.len() as u64,
+                        is_directory: false,
+                        readonly: false,
+                        modified_unix_ms: None,
+                        sha256: Some(content_revision(&text)),
+                    }),
+                )),
+                ToolOperation::EditFile {
+                    expected_sha256,
+                    replacement,
+                    ..
+                } => {
+                    if dirty || external_change {
+                        return Ok(ToolResult::failure(
+                            ToolOutcome::Conflict,
+                            "native buffer has unsaved or externally changed content",
+                        ));
+                    }
+                    if content_revision(&text) != expected_sha256 {
+                        return Ok(ToolResult::failure(
+                            ToolOutcome::Conflict,
+                            "native buffer revision does not match the requested revision",
+                        ));
+                    }
+                    buffer.update(cx, |buffer, cx| {
+                        buffer.edit([(0..buffer.len(), replacement.clone())], None, cx);
+                    });
+                    project
+                        .update(cx, |project, cx| project.save_buffer(buffer.clone(), cx))
+                        .await?;
+                    Ok(ToolResult::success(
+                        "file edited and saved through native buffer coordinator",
+                        ToolValue::Bytes {
+                            size: replacement.len(),
+                            sha256: content_revision(&replacement),
+                        },
+                    ))
+                }
+                ToolOperation::ApplyPatch {
+                    expected_sha256,
+                    old_text,
+                    new_text,
+                    ..
+                } => {
+                    if dirty || external_change {
+                        return Ok(ToolResult::failure(
+                            ToolOutcome::Conflict,
+                            "native buffer has unsaved or externally changed content",
+                        ));
+                    }
+                    if content_revision(&text) != expected_sha256
+                        || text.matches(&old_text).count() != 1
+                    {
+                        return Ok(ToolResult::failure(
+                            ToolOutcome::Conflict,
+                            "native buffer patch revision or context is stale",
+                        ));
+                    }
+                    let replacement = text.replacen(&old_text, &new_text, 1);
+                    buffer.update(cx, |buffer, cx| {
+                        buffer.edit([(0..buffer.len(), replacement.clone())], None, cx);
+                    });
+                    project
+                        .update(cx, |project, cx| project.save_buffer(buffer.clone(), cx))
+                        .await?;
+                    Ok(ToolResult::success(
+                        "patch applied and saved through native buffer coordinator",
+                        ToolValue::Bytes {
+                            size: replacement.len(),
+                            sha256: content_revision(&replacement),
+                        },
+                    ))
+                }
+                _ => Ok(ToolResult::failure(
+                    ToolOutcome::Unavailable,
+                    "native operation is not supported by the production buffer bridge",
+                )),
+            }
+        })
+    }
+
     fn serialize(&mut self, cx: &mut App) {
         let Some(workspace_id) = self.workspace_id else {
             return;
@@ -1644,7 +1860,25 @@ impl AgentPanel {
         })
         .detach();
 
-        let panel = Self {
+        let buffer_bridge = NativeBufferBridge::new(32);
+        let buffer_coordinator = buffer_bridge.coordinator();
+        let buffer_receiver = buffer_bridge.receiver();
+        let native_buffer_sender = buffer_bridge.keepalive();
+        let orbit_runtime = AgentRuntimeWorker::start_default(RuntimeWorkerConfig::default())
+            .expect("Orbit runtime worker capacities are valid");
+        orbit_runtime
+            .configure_native_buffer_coordinator(buffer_coordinator)
+            .expect("Orbit native buffer coordinator registration must succeed");
+        if let Some(worktree) = project.read(cx).visible_worktrees(cx).next() {
+            if let Ok(boundary) = WorkspaceBoundary::new(worktree.read(cx).abs_path()) {
+                orbit_runtime
+                    .gpui_client()
+                    .execute(RuntimeCommand::ConfigureToolWorkspace { boundary })
+                    .expect("Orbit tool workspace registration must succeed");
+            }
+        }
+
+        let mut panel = Self {
             workspace_id,
             base_view,
             last_created_entry_kind: AgentPanelEntryKind::Thread,
@@ -1683,9 +1917,15 @@ impl AgentPanel {
             _settings_subscription,
             retained_thread_subscriptions: HashMap::default(),
             last_context_source: None,
+            orbit_workspace: OrbitAgentWorkspaceReadModel::default(),
+            orbit_management: cx.new(|_| OrbitManagementPanel::new()),
+            orbit_management_open: false,
+            orbit_runtime,
+            _native_buffer_sender: native_buffer_sender,
             is_active: false,
         };
 
+        panel.start_native_buffer_bridge(buffer_receiver, cx);
         panel.ensure_native_agent_connection(cx);
         panel
     }
@@ -6715,6 +6955,137 @@ impl AgentPanel {
         key_context.add("AgentPanel");
         key_context
     }
+
+    fn render_orbit_workspace_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected_mode = self.orbit_workspace.mode;
+        let mode_buttons = OrbitWorkspaceMode::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, mode)| {
+                let runtime_mode = match mode {
+                    OrbitWorkspaceMode::Ask => AgentMode::Ask,
+                    OrbitWorkspaceMode::Agent => AgentMode::Agent,
+                    OrbitWorkspaceMode::Plan => AgentMode::Plan,
+                    OrbitWorkspaceMode::Queue => AgentMode::Queue,
+                };
+                Button::new(("orbit-workspace-mode", index), mode.label())
+                    .label_size(LabelSize::Small)
+                    .toggle_state(mode == selected_mode)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.orbit_workspace.mode = mode;
+                        let client = this.orbit_runtime.gpui_client();
+                        let command = match client
+                            .inspect()
+                            .ok()
+                            .and_then(|read_model| read_model.selected_session)
+                        {
+                            Some(session_id) => RuntimeCommand::SetMode {
+                                session_id,
+                                mode: runtime_mode,
+                            },
+                            None => RuntimeCommand::CreateSession { mode: runtime_mode },
+                        };
+                        if let Err(error) = client.execute(command) {
+                            log::warn!("Orbit mode command failed: {error}");
+                        }
+                        cx.notify();
+                    }))
+            });
+
+        let runtime_state = if self.orbit_workspace.hosted_ai_enabled {
+            "AI provider enabled"
+        } else {
+            "AI provider unavailable"
+        };
+        let task_state = if self.orbit_workspace.task_queue.is_some() {
+            "Task queue connected"
+        } else {
+            "Task queue not connected"
+        };
+        let lifecycle_state = if self.orbit_workspace.request_lifecycle.is_some() {
+            "Request active"
+        } else {
+            "No request"
+        };
+        let recovery_state = if self.orbit_workspace.recovery_state.is_some() {
+            "Recovery state available"
+        } else {
+            "Recovery idle"
+        };
+        let execution_state = if self.orbit_workspace.background_execution_enabled {
+            "Background execution enabled"
+        } else {
+            "Background execution disabled"
+        };
+
+        h_flex()
+            .h_8()
+            .flex_none()
+            .gap_1()
+            .px_2()
+            .border_b_1()
+            .border_color(cx.theme().colors().border_variant)
+            .bg(cx.theme().colors().toolbar_background)
+            .child(Label::new("Orbit").size(LabelSize::Small))
+            .children(mode_buttons)
+            .child(
+                Button::new("orbit-management-toggle", "Manage")
+                    .label_size(LabelSize::Small)
+                    .toggle_state(self.orbit_management_open)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.orbit_management_open = !this.orbit_management_open;
+                        if this.orbit_management_open {
+                            match this.orbit_runtime.gpui_client().inspect() {
+                                Ok(runtime_read_model) => {
+                                    this.orbit_workspace.task_queue =
+                                        Some(runtime_read_model.task_queue.clone());
+                                    this.orbit_workspace.request_lifecycle =
+                                        runtime_read_model.request_lifecycle;
+                                    let management = this.orbit_management.clone();
+                                    management.update(cx, |panel, cx| {
+                                        panel.update_from_runtime(runtime_read_model);
+                                        cx.notify();
+                                    });
+                                }
+                                Err(error) => log::warn!(
+                                    "Orbit runtime inspection failed while opening management: {error}"
+                                ),
+                            }
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Label::new(runtime_state)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            )
+            .child(
+                Label::new(task_state)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            )
+            .child(
+                Label::new(lifecycle_state)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            )
+            .child(
+                Label::new(recovery_state)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            )
+            .child(
+                Label::new(execution_state)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate(),
+            )
+    }
 }
 
 impl Render for AgentPanel {
@@ -6774,42 +7145,49 @@ impl Render for AgentPanel {
                 }
             }))
             .child(self.render_toolbar(window, cx))
+            .child(self.render_orbit_workspace_bar(cx))
             .children(self.render_new_user_onboarding(window, cx))
-            .map(|parent| match self.visible_surface() {
-                VisibleSurface::Uninitialized if !self.has_open_project(cx) => {
-                    parent.child(self.render_no_project_state(cx))
-                }
-                VisibleSurface::Uninitialized => parent,
-                VisibleSurface::AgentThread(conversation_view) => parent
-                    .child(conversation_view.clone())
-                    .child(self.render_drag_target(cx)),
-                VisibleSurface::Terminal(terminal_view) => {
-                    let search_bar = self
-                        .active_terminal_id()
-                        .and_then(|terminal_id| self.terminals.get(&terminal_id))
-                        .and_then(|terminal| terminal.search_bar.clone());
-                    let terminal_content = v_flex()
-                        .size_full()
-                        .when_some(search_bar, |this, search_bar| {
-                            this.when(!search_bar.read(cx).is_dismissed(), |this| {
-                                this.child(
-                                    v_flex()
-                                        .group("toolbar")
-                                        .relative()
-                                        .py(DynamicSpacing::Base06.rems(cx))
-                                        .px(DynamicSpacing::Base08.rems(cx))
-                                        .border_b_1()
-                                        .border_color(cx.theme().colors().border_variant)
-                                        .bg(cx.theme().colors().toolbar_background)
-                                        .child(search_bar),
-                                )
-                            })
-                        })
-                        .child(terminal_view.clone());
+            .map(|parent| {
+                if self.orbit_management_open {
+                    parent.child(self.orbit_management.clone())
+                } else {
+                    match self.visible_surface() {
+                        VisibleSurface::Uninitialized if !self.has_open_project(cx) => {
+                            parent.child(self.render_no_project_state(cx))
+                        }
+                        VisibleSurface::Uninitialized => parent,
+                        VisibleSurface::AgentThread(conversation_view) => parent
+                            .child(conversation_view.clone())
+                            .child(self.render_drag_target(cx)),
+                        VisibleSurface::Terminal(terminal_view) => {
+                            let search_bar = self
+                                .active_terminal_id()
+                                .and_then(|terminal_id| self.terminals.get(&terminal_id))
+                                .and_then(|terminal| terminal.search_bar.clone());
+                            let terminal_content = v_flex()
+                                .size_full()
+                                .when_some(search_bar, |this, search_bar| {
+                                    this.when(!search_bar.read(cx).is_dismissed(), |this| {
+                                        this.child(
+                                            v_flex()
+                                                .group("toolbar")
+                                                .relative()
+                                                .py(DynamicSpacing::Base06.rems(cx))
+                                                .px(DynamicSpacing::Base08.rems(cx))
+                                                .border_b_1()
+                                                .border_color(cx.theme().colors().border_variant)
+                                                .bg(cx.theme().colors().toolbar_background)
+                                                .child(search_bar),
+                                        )
+                                    })
+                                })
+                                .child(terminal_view.clone());
 
-                    parent
-                        .child(terminal_content)
-                        .child(self.render_drag_target(cx))
+                            parent
+                                .child(terminal_content)
+                                .child(self.render_drag_target(cx))
+                        }
+                    }
                 }
             })
             .children(self.render_trial_end_upsell(window, cx));
@@ -7163,6 +7541,109 @@ mod tests {
                 }
             });
         });
+    }
+
+    #[gpui::test]
+    async fn test_native_buffer_bridge_reads_edits_patches_and_creates_files(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/project", json!({"file.txt": "before"}))
+            .await;
+        let project = Project::test(fs, [Path::new("/project")], cx).await;
+        let multi_workspace =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let workspace = multi_workspace
+            .read_with(cx, |multi_workspace, _cx| {
+                multi_workspace.workspace().clone()
+            })
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+            panel
+        });
+
+        let read = panel
+            .update(cx, |panel, cx| {
+                panel.execute_native_buffer_operation(
+                    ToolOperation::ReadFile {
+                        path: PathBuf::from("/project/file.txt"),
+                    },
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(read.outcome, ToolOutcome::Success);
+        assert_eq!(read.value, ToolValue::Text("before".to_owned()));
+
+        let edit = panel
+            .update(cx, |panel, cx| {
+                panel.execute_native_buffer_operation(
+                    ToolOperation::EditFile {
+                        path: PathBuf::from("/project/file.txt"),
+                        expected_sha256: content_revision("before"),
+                        replacement: "after".to_owned(),
+                    },
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(edit.outcome, ToolOutcome::Success);
+
+        let stale = panel
+            .update(cx, |panel, cx| {
+                panel.execute_native_buffer_operation(
+                    ToolOperation::EditFile {
+                        path: PathBuf::from("/project/file.txt"),
+                        expected_sha256: content_revision("before"),
+                        replacement: "stale".to_owned(),
+                    },
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(stale.outcome, ToolOutcome::Conflict);
+
+        let patch = panel
+            .update(cx, |panel, cx| {
+                panel.execute_native_buffer_operation(
+                    ToolOperation::ApplyPatch {
+                        path: PathBuf::from("/project/file.txt"),
+                        expected_sha256: content_revision("after"),
+                        old_text: "after".to_owned(),
+                        new_text: "patched".to_owned(),
+                    },
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(patch.outcome, ToolOutcome::Success);
+
+        let create = panel
+            .update(cx, |panel, cx| {
+                panel.execute_native_buffer_operation(
+                    ToolOperation::CreateFile {
+                        path: PathBuf::from("/project/new.txt"),
+                        contents: "created".to_owned(),
+                    },
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(create.outcome, ToolOutcome::Success);
     }
 
     #[test]

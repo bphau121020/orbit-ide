@@ -1,22 +1,35 @@
 :root {
-  --bg-canvas: #141416;
-  --bg-surface: #19191C;
-  --bg-elevated: #1F1F22;
-  --bg-interactive: #27272B;
+  --bg-canvas: #080809;
+  --bg-surface: #101012;
+  --bg-elevated: #18181A;
+  --bg-interactive: #202024;
 
-  --border-default: #303035;
-  --border-interactive: #737373;
+  --border-default: #242427;
+  --border-interactive: #4A4A52;
   --border-focus: #E4E4E7;
 
   --text-primary: #E4E4E7;
-  --text-secondary: #A1A1AA;
+  --text-secondary: #92929C;
   --text-muted: #92929C;
   --text-disabled: #5C5C66;
 
   --status-success: #4ADE80;
   --status-warning: #FBBF24;
   --status-error: #F87171;
-  --status-info: #60A5FA;
+  --status-info: #38BDF8;
+  --signature-gradient: linear-gradient(90deg, #38BDF8 0%, #6366F1 34%, #F43F5E 68%, #FBBF24 100%);
+  --editor-canvas: #09090B;
+  --editor-active-line: #191B23;
+  --editor-gutter: #101012;
+  --editor-selection: #264F78;
+  --editor-keyword: #FF79C6;
+  --editor-function: #50FA7B;
+  --editor-type: #8BE9FD;
+  --editor-string: #F1FA8C;
+  --editor-number: #BD93F9;
+  --editor-parameter: #FFB86C;
+  --editor-comment: #8290A8;
+  --editor-error: #FF5555;
 
   --font-ui: "Inter Variable", "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
@@ -58,10 +71,10 @@
 
   --border-width: 1px;
   --radius-sm: 4px;
-  --radius-control: 6px;
-  --radius-input: 8px;
-  --radius-card: 10px;
-  --radius-modal: 12px;
+  --radius-control: 5px;
+  --radius-input: 6px;
+  --radius-card: 8px;
+  --radius-modal: 10px;
 
   --icon-size: 16px;
   --title-bar-height: 38px;

@@ -37,7 +37,7 @@ pub fn init(client: Arc<Client>, workspace_store: Entity<WorkspaceStore>, cx: &m
     cx.on_flags_ready({
         let client = client.clone();
         move |flags_ready, cx| {
-            if flags_ready.is_staff {
+            if orbit_core::LocalFirstPolicy::telemetry_upload_enabled() && flags_ready.is_staff {
                 let client = client.clone();
                 cx.background_spawn(async move {
                     upload_build_timings(client).await.warn_on_err();
@@ -257,6 +257,9 @@ fn log_worktree_diagnostics(
 }
 
 pub async fn upload_previous_minidumps(client: Arc<Client>) -> anyhow::Result<()> {
+    if !orbit_core::LocalFirstPolicy::crash_upload_enabled() {
+        return Ok(());
+    }
     let Some(minidump_endpoint) = MINIDUMP_ENDPOINT.as_ref() else {
         log::warn!("Minidump endpoint not set");
         return Ok(());
@@ -303,6 +306,9 @@ async fn upload_minidump(
     minidump: Vec<u8>,
     metadata: &crashes::CrashInfo,
 ) -> Result<()> {
+    if !orbit_core::LocalFirstPolicy::crash_upload_enabled() {
+        return Ok(());
+    }
     if metadata.init.commit_sha == "no sha" {
         log::warn!("No commit sha set, skipping minidump upload");
         return Ok(());

@@ -248,7 +248,7 @@ window.Orbit.ViewsOps = (function () {
   function renderSettings(state) {
     var categories = [
       'Appearance', 'Editor', 'Agent', 'Model Routing',
-      'Token Optimization', 'Providers', 'Skills & MCP', 'Performance', 'Keybindings'
+      'Token Optimization', 'Providers', 'Skills & MCP', 'Performance', 'Notifications', 'Keybindings'
     ];
     var s = state.settings;
     var items = [
@@ -269,6 +269,21 @@ window.Orbit.ViewsOps = (function () {
       { cat: 'Performance', key: 'maxTimelineSteps', label: 'Max Timeline Steps', desc: 'Giới hạn số bước giữ trong bộ nhớ UI', type: 'select', options: [{ v: 25, l: '25 steps' }, { v: 50, l: '50 steps' }, { v: 100, l: '100 steps' }] }
     ];
 
+    items = items.concat([
+      { cat: 'Editor', key: 'editorFontFamily', label: 'Editor Font', desc: 'JetBrains Mono, Cascadia Code or Consolas', type: 'select', options: [{ v: 'JetBrains Mono', l: 'JetBrains Mono' }, { v: 'Cascadia Code', l: 'Cascadia Code' }, { v: 'Consolas', l: 'Consolas' }] },
+      { cat: 'Editor', key: 'editorFontSize', label: 'Editor Font Size', desc: 'Synthetic code font size', type: 'select', options: [{ v: 12, l: '12px' }, { v: 13.5, l: '13.5px' }, { v: 15, l: '15px' }, { v: 16, l: '16px' }] },
+      { cat: 'Editor', key: 'editorLineHeight', label: 'Line Height', desc: 'Synthetic code line height', type: 'select', options: [{ v: 20, l: '20px' }, { v: 22, l: '22px' }, { v: 24, l: '24px' }] },
+      { cat: 'Editor', key: 'editorLineNumbers', label: 'Line Numbers', desc: 'Absolute, relative or off', type: 'select', options: [{ v: 'absolute', l: 'Absolute' }, { v: 'relative', l: 'Relative' }, { v: 'off', l: 'Off' }] },
+      { cat: 'Editor', key: 'editorActiveLine', label: 'Active Line Highlight', desc: 'Highlight the current line', type: 'switch' },
+      { cat: 'Editor', key: 'editorRainbowIndent', label: 'Rainbow Indent Guides', desc: 'Show nested indentation guides', type: 'switch' },
+      { cat: 'Editor', key: 'editorBracketMatching', label: 'Bracket Matching', desc: 'Highlight matching and unmatched brackets', type: 'switch' },
+      { cat: 'Editor', key: 'editorColorDecorators', label: 'Color Decorators', desc: 'Show validated color swatches', type: 'select', options: [{ v: 'swatches', l: 'Swatches' }, { v: 'off', l: 'Off' }] },
+      { cat: 'Editor', key: 'editorFolding', label: 'Code Folding', desc: 'Toggle bounded synthetic fold presentation', type: 'switch' },
+      { cat: 'Editor', key: 'editorBreadcrumbs', label: 'Breadcrumbs', desc: 'Show path and detected symbol', type: 'switch' },
+      { cat: 'Editor', key: 'editorGitGutter', label: 'Git Gutter', desc: 'Show synthetic Git and diagnostic markers', type: 'switch' },
+      { cat: 'Editor', key: 'editorInlineBlame', label: 'Inline Blame', desc: 'Native-only until Git source is wired', type: 'switch' },
+      { cat: 'Editor', key: 'editorRenderWhitespace', label: 'Render Whitespace', desc: 'Native-only presentation setting in preview', type: 'switch' }
+    ]);
     var q = state.settingsQuery.trim().toLowerCase();
     var filtered = items.filter(function (it) {
       if (q) return (it.cat + ' ' + it.label + ' ' + it.desc).toLowerCase().indexOf(q) !== -1;
@@ -281,7 +296,10 @@ window.Orbit.ViewsOps = (function () {
     }).join('');
 
     var rightHtml = '';
-    if (!q && state.settingsCategory === 'Keybindings') {
+    if (!q && state.settingsCategory === 'Notifications') {
+      var notificationSettings = state.layout.notifications || { items: [], dnd: false, historyOpen: false };
+      rightHtml = '<div class="card card-flush notification-settings-card"><div class="setting-row"><div><div style="font-weight:500">Notification Center</div><div class="text-muted" style="font-size:var(--text-metadata)">Unread ' + notificationSettings.items.length + ' · history remains persistent</div></div><button type="button" class="btn btn-compact" data-action="toggle-notification-history">Open history</button></div><div class="setting-row"><div><div style="font-weight:500">Do Not Disturb</div><div class="text-muted" style="font-size:var(--text-metadata)">Suppress transient toasts while preserving history</div></div><button type="button" class="btn btn-compact ' + (notificationSettings.dnd ? 'btn-primary' : '') + '" data-action="toggle-dnd" aria-pressed="' + notificationSettings.dnd + '">' + (notificationSettings.dnd ? 'DND: On' : 'DND: Off') + '</button></div></div>';
+    } else if (!q && state.settingsCategory === 'Keybindings') {
       rightHtml =
         '<div class="table-wrap"><table class="data-table"><thead><tr><th>Phím tắt</th><th>Hành động</th></tr></thead><tbody>' +
           '<tr><td class="mono">Ctrl+K / Ctrl+Shift+P</td><td>Mở Command Palette</td></tr>' +

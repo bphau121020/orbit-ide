@@ -36,5 +36,6 @@ Mục tiêu định hướng:
 
 Mục tiêu định hướng:
 - Multi-tab Agent Workspace.
+- IDE-CORE-001 capability gate: native shell/workspace/project restore → filesystem/save/buffer/tabs/splits → editor/input/search/keymap → terminal/Problems → Git → LSP → debugger/extensions/settings → Orbit context/permission bridge. Each gate requires HOME_MODE compile/runtime evidence; prototype and source presence do not close it.
 - Task Queue, Kanban và Todo.
 - Tích hợp Skills và MCP.

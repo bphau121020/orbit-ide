@@ -31,7 +31,7 @@
 
 Không đánh dấu kiểm thử chưa chạy là PASS.
 
-## Mức trạng thái task (mỗi implementation report)
+## Mức trạng thái task
 
 | Hạng mục | Các giá trị |
 | :--- | :--- |
@@ -42,6 +42,16 @@ Không đánh dấu kiểm thử chưa chạy là PASS.
 | Overall | VERIFIED / UNVERIFIED / PARTIAL / BLOCKED / FAIL |
 
 Thiếu native build toolchain không tự động chặn source implementation. Phải dừng nếu task có vấn đề kiến trúc hoặc dependency chưa thể giải quyết bằng source inspection.
+
+## TOKEN_EFFICIENT_DEVELOPMENT
+
+- `docs/STATUS.md` là authority cho current state và giữ dưới khoảng 100 dòng.
+- `docs/CHANGELOG.md` ghi tóm tắt completed tasks, khoảng 5–10 dòng mỗi task.
+- Report riêng chỉ dành cho major milestone, critical failure, security audit hoặc yêu cầu trực tiếp của Product Owner.
+- Không tạo task spec/plan riêng cho task đơn giản; không đọc toàn bộ historical docs mặc định.
+- Ưu tiên metadata, targeted search, symbol lookup và line range; không dump full source, Cargo.lock hoặc compiler logs.
+- Không giảm test coverage hoặc bỏ verification để tiết kiệm token.
+- Historical task/report/plan không tự động bị xóa hoặc di chuyển; chỉ đề xuất archive mapping và giữ nguyên links/evidence cho tới khi được duyệt.
 
 ## Kiến trúc
 
@@ -57,7 +67,7 @@ Thiếu native build toolchain không tự động chặn source implementation.
 - Không sửa upstream Zed source.
 - Không triển khai feature trong task cập nhật workflow này.
 - Không commit, push hoặc deploy.
-- Không cần tạo báo cáo riêng dài cho task cập nhật workflow.
+- Không cần tạo report riêng cho task cập nhật workflow thông thường; ghi thay đổi vào CHANGELOG và STATUS.
 
 ## INCREMENTAL_VERIFIED_DEVELOPMENT
 

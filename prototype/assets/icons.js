@@ -30,6 +30,7 @@ window.Orbit.Icons = (function () {
     warning: '<path d="M8 3L2.5 13h11z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M8 6.8v2.8M8 11.4v.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
     error: '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M6 6l4 4M10 6l-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
     lock: '<rect x="4" y="7" width="8" height="6" rx="1" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" stroke="currentColor" stroke-width="1.5" fill="none"/>',
+    bell: '<path d="M4.5 10.5h7l-1-1.5V6a2.5 2.5 0 00-5 0v3zM6.5 12.5h3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     arrowUp: '<path d="M8 12.5v-9M4.5 7L8 3.5 11.5 7" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     arrowDown: '<path d="M8 3.5v9M4.5 9L8 12.5 11.5 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     folder: '<path d="M2.5 4h4l1.2 1.5h5.8v7h-11z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>',

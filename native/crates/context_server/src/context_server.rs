@@ -120,6 +120,9 @@ impl ContextServer {
     }
 
     pub async fn start(&self, cx: &AsyncApp) -> Result<()> {
+        if !orbit_core::LocalFirstPolicy::mcp_enabled() {
+            anyhow::bail!("Disabled by Orbit policy");
+        }
         self.initialize(self.new_client(cx)?).await
     }
 

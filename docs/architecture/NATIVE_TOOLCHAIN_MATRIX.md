@@ -1,5 +1,25 @@
 # Native Toolchain Matrix — M0-HOME-001
 
+## M0-HOME-001-FINAL update — 2026-12-12
+
+| Component | Current evidence | Status |
+| :--- | :--- | :--- |
+| CMake/Ninja | CMake 3.31.6-msvc6, Ninja 1.12.1; D: fixture configure/build PASS | PASS |
+| Spectre metadata | `vswhere` reports required VS component | PASS_WITH_CONFLICT |
+| Spectre payload/link | Expected `lib\spectre\x64` absent; strict crate fixture fails | BLOCKED |
+| Resource readiness | ~3.15 GiB RAM free; D: ~157.0 GiB free | PASS_WITH_RISK |
+| Native readiness overall | All prerequisites required for pinned native build | BLOCKED_SPECTRE_RUNTIME |
+
+## HOME-MODE-001 update — 2026-12-12
+
+| Thành phần | Trạng thái mới |
+| :--- | :--- |
+| Rust MSVC components/targets | PASS; all declared components and targets installed for pinned 1.100.0 |
+| MSVC targeted domain gate | PASS; metadata/check/test/fmt/clippy, 99 tests pass |
+| CMake | BLOCKED; VS Installer modification requires elevation and did not complete |
+| Spectre libraries | BLOCKED; VS Installer modification requires elevation and did not complete |
+| Full native app readiness | PARTIAL; not claimed until CMake/Spectre are resolved |
+
 Snapshot audit: 2026-12-09, Windows home environment. Authority for pinned source requirements is `native/docs/src/development/windows.md`, `native/rust-toolchain.toml`, `native/Cargo.toml` and `native/Cargo.lock`; latest upstream requirements are not used.
 
 | Thành phần | Phân loại | Bằng chứng pinned source/installer | Trạng thái audit |

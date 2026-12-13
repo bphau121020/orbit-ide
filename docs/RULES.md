@@ -15,7 +15,7 @@ Tài liệu này quy định các nguyên tắc bắt buộc áp dụng xuyên s
 9. Không gửi lại toàn bộ file hoặc log dài nếu không cần thiết.
 10. Không tự ý sử dụng API trả phí.
 11. Không tiết lộ API key, secret hoặc credential.
-12. Mọi task phải có báo cáo Markdown trong `docs/reports/`.
+12. Task thông thường cập nhật `docs/STATUS.md` và `docs/CHANGELOG.md`; report riêng chỉ dành cho major milestone, critical failure, security audit hoặc yêu cầu của Product Owner.
 13. Chỉ tuyên bố hoàn thành khi đã xác minh kết quả.
 14. UI/UX phải được duyệt trước khi triển khai sản phẩm chính thức.
 

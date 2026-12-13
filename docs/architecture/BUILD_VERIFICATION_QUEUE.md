@@ -1,5 +1,282 @@
 # BUILD_VERIFICATION_QUEUE — ARCH-001
 
+## ORBIT-PRE-RELEASE-001 — 2026-12-14
+
+- Development build gate passed with `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit`; preserve `native/target` cache and do not repeat this full debug build without a root cause.
+- Startup gate passed only for a disposable profile and clean shutdown. Do not infer release readiness: the focused `agent_ui` hang, native diff/diagnostics/review, live provider/MCP and full CLI matrix remain queued.
+- Next implementation target is `MONOLITH-NATIVE-003`/integration closure with targeted tests and Clippy; release command remains prohibited until the open acceptance debt is resolved or explicitly accepted.
+
+## SKILLS-MCP-001 + CLI-001 — 2026-12-14
+
+- Registry source and shared-runtime wiring is verified in development: 169 consolidated Orbit tests, 23 new Skills/MCP fixtures, CLI help/version, `agent_ui` check, fmt and Clippy pass.
+- Do not claim live MCP readiness: `LocalFirstPolicy::mcp_enabled()` is false, so server state is `Disabled`; live stdio/remote transport, durable MCP intent/outcome records, and approval UI remain queued.
+- CLI is a development target (`orbit_cli`, binary `orbit`) and does not replace the native `zed`/`orbit` GUI target. Complete CLI approval/streaming/recovery/conflict tests before release integration.
+- Next milestone: `MONOLITH-NATIVE-003` for native diff/diagnostics and remaining CLI/Skills/MCP integration; no release compilation or GUI launch.
+
+## RECOVERY + COMMAND + NATIVE REVIEW — 2026-12-13
+
+- Recovery closure is verified for Windows process-exit ownership and typed checkpoint reopen; keep unknown outcomes unresolved and require reconciliation before side effects.
+- Command runtime is split: explicit user-controlled typed process execution is verified through permission plus durable intent; autonomous Agent execution remains fail-closed pending OS containment and diagnostics integration.
+- Native GPUI review list/disposition consumes durable change records; queue actual native diff artifact, hunk navigation and safe review actions. Do not claim visual acceptance without rendering evidence.
+- Verification: 145 Orbit tests, bridge 1/1, Clippy/fmt/check/diff PASS. Full agent_ui remains bounded by the known context-completion hang and incomplete targeted management test.
+- Next milestone: `SKILLS-MCP-001 + CLI-001`; no release compilation or executable launch.
+
+## STORE-002-FIX + REVIEW-002 — 2026-12-13
+
+- Gateway pre-dispatch durable authorization and zero-transport failure evidence passed; review persistence/restore and native bridge regressions passed in the 142-test consolidated run.
+- Keep queued: OS-backed stale-owner recovery with generation, complete typed checkpoint restore, native changed-files/unified-diff review integration, and bounded diagnosis of the existing GPUI context-completion hang.
+- No release compilation, executable launch, remote Git operation or Windows configuration change. Next milestone: `COMMAND-RUNTIME-001` after these debts are explicitly accepted or closed.
+
+## STORE-002 — 2026-12-13
+
+- Schema/runtime persistence implementation is verified by 141 consolidated Orbit tests, `orbit_store` 5/5, `orbit_agent` lib 35/35, GPUI bridge 1/1, protocol 1/1, Clippy, fmt, `orbit` check and unchanged Cargo.lock hash.
+- Keep queued: strict gateway prepare/commit before provider start, typed checkpoint restore, quota-evidence restore, stale process ownership recovery and full `agent_ui` hang diagnosis.
+- Historical test count is reconciled as 137 immediately before STORE-002 plus four new tests = 141; the older 138 label has no reproducible source-inventory evidence and is not used as current coverage.
+- Next milestone: `REVIEW-002`; no release compilation or executable launch was performed.
+
+## EDITOR-BRIDGE-001-FIX — 2026-12-13
+
+- Asset lookup, GPUI native buffer integration, protocol, Orbit regression (`137` passed), Clippy, fmt, `orbit` check and scoped diff verification passed; `Cargo.lock` remains SHA-256 `9b6a265521ca68d93c46ab5b05ea907129fd44df7ca78c8616939f6cd6c4ebeb`.
+- Full `agent_ui --lib` remains queued after the unrelated context-completion test exceeded 60 seconds. Do not claim the full suite PASS until that hang is diagnosed.
+- Keep unsupported bridge operations and STORE-002 durable records in the queue; no release build or executable launch was performed.
+
+## EDITOR-BRIDGE-001 — 2026-12-13
+
+- Development verification PASS: pinned offline Orbit regression 138 tests; `agent_ui` coordinator protocol 1/1; fmt; Clippy `-D warnings` for `orbit_agent` and `agent_ui`; `cargo check --bin orbit`.
+- `git diff --check` was run against the pre-existing dirty worktree; no source whitespace failure was observed, while Git emitted existing LF/CRLF conversion warnings.
+- No release compilation, executable launch, provider request, credential access or Windows configuration change. Full GPUI buffer test remains blocked by the existing dev asset lookup mismatch; next queue is fix/approve that harness, then STORE-002 durable records and native runtime verification.
+
+## CORE-CLOSURE-001 — 2026-12-13
+
+- Development verification PASS: consolidated offline locked Orbit suite 138 tests; focused process-interruption recovery PASS; `agent_ui` lists 615 tests and focused management test PASS; fmt, Clippy (`-D warnings`) for `orbit_core`, `orbit_models`, `orbit_tasks`, `orbit_agent`, `orbit_store`, and `cargo check --bin orbit` PASS.
+- No release compilation, executable launch, external provider request, credential access or Windows configuration change.
+- Previous `NATIVE-BUFFER-001` queue is implemented at the coordinator boundary; remaining full GPUI fixture/harness verification and `STORE-002` durable request/checkpoint/quota/review records are next. Keep Agent command execution disabled until an OS-backed sandbox exists.
+
+## MONOLITH-NATIVE-002 — 2026-12-12
+
+- Targeted verification PASS: pinned Rust 1.100.0 MSVC fmt; offline locked `cargo check -j 1 -p agent_ui`; focused `cargo test --offline --locked -j 1 -p agent_ui --lib orbit_management` with 5 passed in 2m23s; offline locked Clippy for `agent_ui` (11.72s); offline locked `cargo check -j 1 -p zed --bin orbit` (16.35s); `git diff --check`.
+- No 109-test regression rerun, release compilation, resource audit or executable launch. Existing verification debt and baseline artifact are preserved.
+- Next implementation task: AGENT-RUNTIME-001 bounded event/store bridge for registry, gateway, queue, permission and lifecycle snapshots, followed by native runtime navigation verification.
+
+## MONOLITH-NATIVE-001 — 2026-12-12
+
+- Targeted development verification PASS: pinned Rust 1.100.0 MSVC `cargo fmt -p agent_ui -- --check`; offline locked `cargo check -j 1 -p agent_ui`; offline locked `cargo clippy -j 1 -p agent_ui`; offline locked `cargo check -j 1 -p zed --bin orbit`; `git diff --check`.
+- Existing 109-test regression evidence is reused because no domain implementation changed. No release compilation, application launch, resource audit or repeated startup safety audit was performed.
+- Native release remains `DEFERRED_MILESTONE`; the prior LLVM allocation failure and runtime/event-bridge debt are preserved. Next implementation step is typed event/store wiring and route boundaries, followed by targeted runtime verification under the existing safety gate.
+
+## CORE-002-NATIVE — 2026-12-12
+
+- Development verification PASS: `cargo fmt -p zed -- --check`; pinned offline `cargo check --locked -j 1 -p zed --bin orbit`; pinned offline Clippy for `zed --bin orbit`.
+- No release compilation or launch. Existing 109 tests are reused because the change is limited to Orbit system window identity and no test-sensitive behavior changed.
+- Next product task: implement the native Orbit shell/read-model/event bridge around existing `workspace`, `project`, `editor`, `terminal_view`, `command_palette` and `agent_ui` surfaces; keep safety and permission boundaries explicit.
+
+## M0-HOME-003-FINAL-BUILD — Gate 1 recheck — 2026-12-12
+
+- Gate 1 failed: RAM 5.50 GiB available and commit headroom 12.33 GiB remain below provisional 8/24 GiB targets. Disk passes at C: 81.20 GiB and D: 121.85 GiB free.
+- Pagefile is currently C: 9,728 MiB allocated with 16 MiB current/peak usage, automatic management reported false, and no finite maximum confirmed. WSL/Docker is stopped.
+- Do not run the queued release command yet; previous LLVM allocation failure plus insufficient memory/commit headroom is the exact blocker. No Cargo build or retry was performed.
+
+## M0-HOME-003-RESOURCE-RECHECK — 2026-12-12
+
+- Read-only resource recheck: RAM available 3.36 GiB; commit 24.21/27.74 GiB; commit headroom 3.53 GiB; pagefile C: 12,614 MiB allocated, 2,287 MiB used, Windows automatic management enabled.
+- Disk improved on C: from 6.56 to 80.97 GiB free; D: is 121.87 GiB free versus 127.8 GiB previously. C:/D: satisfy the provisional disk thresholds, but memory does not.
+- `vmmemWSL` is about 5.4 GiB private / 1.37 GiB working set. The pinned release retry remains `BLOCKED_RESOURCE` after the previous LLVM allocation failure; no Cargo command was run in this recheck.
+- Keep the exact queued command unchanged and wait for Owner approval: `cargo +1.100.0-x86_64-pc-windows-msvc --config .cargo/bundle-config.toml build --release --package zed --bin orbit --target x86_64-pc-windows-msvc --locked -j 1`.
+
+## M0-HOME-003-SAFETY-CLOSURE — 2026-12-12
+
+- Regression command: `cargo +1.100.0-x86_64-pc-windows-msvc test --offline --locked -j 1 -p orbit_core -p orbit_models -p orbit_tasks -p orbit_agent -p paths -p release_channel -p http_client`; 109 tests passed, 0 failed, doc-tests 0.
+- Fmt command passed. Targeted Clippy passed for affected crates with `--all-targets`; `cargo ... clippy --offline --locked -j 1 -p project --lib -p zed --bin orbit` also passed after the final source gate.
+- Profile comparison: A is the existing upstream release/bundle profile (`opt-level=z`, package opt-level 3, thin LTO, `zed codegen-units=1`): maximum cache reuse and release fidelity, highest LLVM memory risk. B is upstream dev (`incremental=true`, `codegen-units=16`, limited debug): lower peak memory and faster iteration, but separate debug artifacts and not a release baseline. C would be a separate owner-approved constrained profile: potentially lower peak memory but separate cache/rebuild and changed optimization semantics; no profile or flag was created here.
+- Recommendation: choose A only after resource headroom is restored; if LLVM fails again, stop and obtain Owner approval for C. Exact proposed command from `native/` in x64 DevCmd: `cargo +1.100.0-x86_64-pc-windows-msvc --config .cargo/bundle-config.toml build --release --package zed --bin orbit --target x86_64-pc-windows-msvc --locked -j 1`.
+- No full native release build or executable launch was performed in this closure task; existing `zed.exe` remains the preserved baseline and `orbit.exe` remains absent.
+
+## STORE-001 — 2026-12-13
+
+- Targeted verification passed from `native/`: `cargo +1.100.0-x86_64-pc-windows-msvc test --offline --locked -j 1 -p orbit_store -p orbit_agent` (92 tests), `cargo ... fmt --all -- --check`, targeted `cargo ... clippy --offline --locked -j 1 -p orbit_store -p orbit_agent --all-targets -- -D warnings`, and `cargo ... check --offline --locked -j 1 --bin orbit`.
+- The store crate reuses the pinned workspace `sqlez`; no new external dependency, native release build, executable launch or credential access occurred. `native/Cargo.lock` current SHA-256 is `87190c167bae0d97e88ca929bed7859d265f39f2f91e787a85c7d929a49cab79`.
+- Next queue item: `TOOL-RUNTIME-001`; before any release build, add/approve crash-interruption and cross-process ownership verification for the remaining STORE-001 debt.
+
+## M0-HOME-003-RESOURCE-FIX — 2026-12-12
+
+- Pinned Rust 1.100.0 MSVC. fmt --check trong phạm vi sửa và cargo check -p zed --bin orbit -p cli --bin cli --locked --offline -j 1 PASS (exit 0, 4m45s). Lần kiểm tra ban đầu đọc đồ thị trước khi thêm orbit_core vào copilot. Đã kiểm tra lại sau khi cập nhật manifest. Chưa chạy lại clippy.
+- Test domain 101, paths 6, release_channel 1, http_client --test orbit_offline 1 đều PASS. Không suy ra hành vi của toàn ứng dụng từ các test này.
+- BUILD bị chặn. Lỗi trước tại rustc/LLVM codegen binary orbit, Allocation failed, 0xc0000409. Không có lỗi link.exe được ghi nhận. Giữ opt-level=z, thin LTO, codegen-units=1, debuginfo=1 và cache D:. Không có lần retry, thời lượng hay peak release mới.
+- Ngưỡng đề xuất cho lần thử sau (GiB, không bảo đảm build thành công) là commit còn ≥10, RAM còn ≥6, C còn ≥8 và D còn ≥25. Theo dõi mỗi 10 giây, ngắt riêng Cargo bằng Ctrl+C nếu commit còn <2, RAM còn <0,5 kéo dài hai mẫu, C còn <3 hoặc D còn <10. Đo lại sau khi giảm tải nền. Chỉ chạy khi đóng các mục startup-critical trong VERIFICATION_DEBT.
+- Lệnh chờ từ native/ trong x64 DevCmd là `cargo +1.100.0-x86_64-pc-windows-msvc --config .cargo/bundle-config.toml build --release --package zed --bin orbit --target x86_64-pc-windows-msvc --locked -j 1`. Sau đó xác minh PE, hash, provenance và hai tệp ConPTY cạnh orbit.exe. Chưa cho phép launch.
+
+## M0-HOME-003 current result — 2026-12-12
+
+| Item | Exact evidence | Result | Status |
+| :--- | :--- | :--- | :--- |
+| M0-HOME-003-SAFETY | Orbit identity, path validation, credential/IPC namespace, startup policy gates | Targeted source/check/test/clippy PASS | PASS_WITH_RUNTIME_DEBT |
+| M0-HOME-003-CONPTY | Official Microsoft package + host extraction probe | `conpty.dll` and `OpenConsole.exe` copied to debug target | PASS |
+| M0-HOME-003-DOMAIN | Existing four-crate suite plus new safety test | 99 existing + 1 new; all PASS | PASS |
+| M0-HOME-003-BUILD | Pinned release command, package `zed`, binary `orbit`, x64, bundle config, `--locked -j 1` | LLVM out-of-memory; status `0xc0000409` | BLOCKED_RESOURCE |
+| M0-HOME-003-ARTIFACT | Release output inspection | `orbit.exe` absent; verified `zed.exe` hash unchanged | BLOCKED |
+| M0-HOME-003-LAUNCH | Application launch | Not performed | GATED |
+
+## M0-HOME-002 current result
+
+| Item | Exact evidence | Result | Status |
+| :--- | :--- | :--- | :--- |
+| M0-HOME-002-GATE1 | x64 DevCmd, MSVC 14.44.35207, matching Spectre x64, strict fixture, C++ link | All required probes exit 0 | PASS |
+| M0-HOME-002-BUILD | Pinned Rust 1.100.0 MSVC, bundle config, `zed`, release, x64, `--locked -j 1` | exit code 0; `159m 16s` | PASS |
+| M0-HOME-002-ARTIFACT | `native/target/x86_64-pc-windows-msvc/release/zed.exe`; PE headers; SHA-256 | x64 Windows GUI; hash recorded | PASS |
+| M0-HOME-002-INTEGRITY | Cargo.lock hash and source diff check | unchanged / PASS | PASS |
+| M0-HOME-003 | First launch and startup safety | Not started; no app launch | NEXT |
+
+## M0-HOME-001-SPECTRE-FIX current result
+
+| Item | Evidence | Result | Status |
+| :--- | :--- | :--- | :--- |
+| SPECTRE-ROOT-CAUSE | DevCmd variables + filesystem + crate build.rs | Toolset 14.44.35207 correct; `lib\spectre\x64` missing | CONFIRMED |
+| SPECTRE-COMPONENT-ID | Official version-specific component candidate | `Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64.Spectre` | OWNER_ACTION |
+| SPECTRE-REPAIR | VS setup modify, exact component, non-elevated | Exit 1; no files added | BLOCKED_OWNER_UAC |
+| SPECTRE-FIXTURE | `msvc_spectre_libs` 0.1.3, feature `error` | Expected failure reproduced | FAIL_PENDING_FIX |
+| M0-HOME-002 | Pinned release build | Not started | BLOCKED |
+
+## M0-HOME-001-FINAL current verification
+
+| Item | Evidence | Result | Status |
+| :--- | :--- | :--- | :--- |
+| M0-HOME-001-FINAL-VS | `vswhere` complete VS 17.14.45, x64 DevCmd | MSVC/SDK tools resolved | PASS |
+| M0-HOME-001-FINAL-CMAKE | `cmake --version`, `ninja --version`, CMake Ninja fixture | Configure and build exit 0 | PASS |
+| M0-HOME-001-FINAL-SPECTRE-METADATA | `vswhere -requires Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre` | Installer metadata reports component | PASS_WITH_CONFLICT |
+| M0-HOME-001-FINAL-SPECTRE-LINK | `msvc_spectre_libs` 0.1.3 with feature `error` | Missing `lib\spectre\x64`; build exit 1 | BLOCKED |
+| M0-HOME-001-FINAL-RESOURCES | RAM/pagefile/volume/cache/target audit | D: preferred; low RAM headroom | PASS_WITH_RISK |
+| M0-HOME-001-FINAL-INTEGRITY | Cargo.lock and source inventory | Lock hash unchanged | PASS |
+| M0-HOME-001-FINAL-OVERALL | All required native prerequisites | Spectre payload unresolved; app build not run | BLOCKED_SPECTRE_RUNTIME |
+
+## HOME-MODE-001 current verification
+
+| Item | Exact command/evidence | Result | Status |
+| :--- | :--- | :--- | :--- |
+| HOME-MODE-001-SOURCE | Handoff inventory, scoped file existence, manifest hashes, lock hash | Four Orbit crates/modules/tests present; lock hash unchanged | PASS |
+| M0-HOME-001-FIX-RUST | `rustup component/target list --installed --toolchain 1.100.0-x86_64-pc-windows-msvc` | rustfmt, clippy, rust-analyzer, rust-src and all three targets installed | PASS |
+| M0-HOME-001-FIX-PROBE | Isolated VS DevCmd C/C++/resource/Rust probes | All probes exit 0 | PASS |
+| M0-HOME-001-FIX-METADATA | `cargo +1.100.0-x86_64-pc-windows-msvc metadata --no-deps --locked` | Exit 0 | PASS |
+| M0-HOME-001-FIX-FMT | Targeted four-crate `cargo fmt -- --check` | Exit 0 | PASS |
+| M0-HOME-001-FIX-CHECK | Targeted four-crate MSVC `cargo check --locked -j 2` | Exit 0 after scoped `history_len` fix | PASS |
+| M0-HOME-001-FIX-TEST | Targeted four-crate MSVC `cargo test --locked -j 2` | 99 pass; 0 fail/ignored; doc-tests 0 | PASS |
+| M0-HOME-001-FIX-CLIPPY | Targeted four-crate MSVC `cargo clippy --all-targets --locked -j 2` | Exit 0 after scoped gateway/test fixes | PASS |
+| M0-HOME-001-FIX-CMAKE | VS Installer component query | CMake component still absent; installer exit 1 | BLOCKED_OWNER_ELEVATION |
+| M0-HOME-001-FIX-SPECTRE | VS Installer component query | Spectre component still absent; installer exit 1 | BLOCKED_OWNER_ELEVATION |
+| HOME-MODE-001-OVERALL | Full development reactivation | Domain verification complete; native app build intentionally not run; prerequisites incomplete | PARTIAL |
+
+## UI-007 browser and runtime verification debt
+
+| Item | Scope | Required evidence | Status |
+|---|---|---|---|
+| UI-007-CONVERSATION | Agent panel | follow-up history, tool activity disclosure, new/resume/stop/retry and draft persistence | DEFERRED_HOME |
+| UI-007-MODES | Conversation modes | Ask/Agent/Plan/Queue, Agent default, Queue optional | DEFERRED_HOME |
+| UI-007-REVIEW | Change review | synthetic diff, additions/deletions, origin, editor open, scoped Undo, no commit/push implication | DEFERRED_HOME |
+| UI-007-CLI | Architecture contract | IDE/CLI shared runtime/store/permissions/scheduler and command semantics | DEFERRED_HOME |
+| UI-007-BROWSER | Approved prototype QA | narrow widths, keyboard, EN/VI, reduced motion, a11y and console | DEFERRED_HOME |
+
+Static evidence: `node --check` for 9 prototype JS files returned 0 failures. No executable prototype regression suite was found; this does not close UI/runtime verification debt.
+
+## UI-006 browser verification debt
+
+| Item | Scope | Required evidence | Status |
+|---|---|---|---|
+| UI-006-SIDEBAR | Agent sidebar | composer primary/overflow, compact tabs/toolbar, timeline spacing, progressive checkpoint details, narrow widths | DEFERRED_HOME |
+| UI-006-KEYBOARD | Keyboard/accessibility | overflow focus, submit path, focus order, accessible labels, EN/VI | DEFERRED_HOME |
+| UI-006-ORB | Orb companion | all 8 state transitions, local GIF load, static fallback, reduced motion, hidden document | DEFERRED_HOME |
+| UI-006-BROWSER | Approved prototype QA | interaction, visual, tooltip collision and console audit | DEFERRED_HOME |
+
+Static evidence: `node --check` for 9 prototype JS files returned 0 failures. No executable prototype regression suite was found; this does not close browser debt.
+
+## HOME-HANDOFF-001 execution order
+
+| Order | Gate | Required evidence | Status |
+|---|---|---|---|
+| 1 | Source integrity/reconciliation | Reconcile inventory, provenance, hashes, generated material and owner authorization | DEFERRED_HOME |
+| 2 | M0-HOME-001-FIX | Resolve environment/source prerequisites and rerun gate | DEFERRED_HOME |
+| 3 | Domain compilation/regression | Compile four Orbit crates; run existing 71-test baseline and all prepared regressions | DEFERRED_HOME |
+| 4 | Prototype browser QA | Run approved prototype QA only under owner/company authorization | DEFERRED_HOME |
+| 5 | M0-HOME-002 native baseline build | Build pinned native baseline without inferring from domain tests | DEFERRED_HOME |
+| 6 | M0-HOME-003 startup safety | Verify Orbit identity, local-first restrictions and outbound boundaries | DEFERRED_HOME |
+| 7 | M0-HOME-004 isolated first launch | Verify isolated data/credential namespace and no unintended migration | DEFERRED_HOME |
+| 8 | CORE-002 and Agent Integration | Native UI bridge, lifecycle, persistence, permission and runtime acceptance | DEFERRED_HOME |
+
+No transfer/upload/archive/synchronization step is authorized by this queue.
+
+## NATIVE-UI-MAPPING-001 queue delta
+
+| Order | Scope | Exact acceptance | Dependency | Status |
+|---|---|---|---|---|
+| 1 | Native baseline/startup safety | M0 identity/local-first gates pass | HOME_MODE prerequisites | DEFERRED_HOME |
+| 2 | GPUI shell/routes/overlays | 9 routes + palette/notifications, focus/a11y, frozen tokens | Order 1 | DEFERRED_HOME |
+| 3 | Preserved native surfaces | Editor, terminal, project, Git, LSP remain functional | Order 2 | DEFERRED_HOME |
+| 4 | Orbit views/bridge | modes, Agent, Orb, model, observatory, queue, providers, Skills/MCP | Orders 2–3 + domain APIs | DEFERRED_HOME |
+| 5 | Safety/runtime | bounded snapshots, restart/reconciliation, EN/VI/reduced motion, no direct execution | Orders 1–4 | DEFERRED_HOME |
+
+Exact pending targets: `native_routes_9_are_reachable`; `command_palette_restores_focus`; `notification_center_deduplicates_and_preserves_errors`; `workspace_modes_preserve_project_layout`; `native_editor_terminal_git_lsp_regression`; `orbit_views_consume_bounded_read_models`; `gpui_bridge_rejects_stale_duplicate_events`; `en_vi_and_reduced_motion_native`; `orb_state_mapping_has_static_fallback`; `native_startup_safety_and_no_unexpected_network`. Chưa test nào được chạy hoặc nâng thành PASS.
+
+## AGENT-INTEGRATION-DESIGN-001 verification order
+
+| Order | Dependency | Verification scope | Status |
+| :--- | :--- | :--- | :--- |
+| 1 | Existing 71-test domain baseline and DOMAIN-REVIEW-001-FIX tests | Compile current four Orbit crates and run existing/new domain suites | DEFERRED_HOME |
+| 2 | `AgentSessionDriver` + `ContextProvider` + `ModelRouter` | Context selection, model routing, failover and replacement-context reconstruction | DEFERRED_HOME |
+| 3 | `DurableExecutionStore` | Intent-before-side-effect, journal/reservation transaction, restart and single-active-task recovery | DEFERRED_HOME |
+| 4 | `ToolExecutor` + permission dispatch bridge | Approval revalidation, journal lifecycle, cancellation and unknown tool outcome | DEFERRED_HOME |
+| 5 | `UiEventSink` + native adapters | GPUI/background event handoff, Windows target validation, terminal/MCP boundaries and runtime scenarios | DEFERRED_HOME |
+
+## AGENT-INTEGRATION-DESIGN-001 HOME_MODE scenarios
+
+| ID | Scenario | Dependency | Status |
+| :--- | :--- | :--- | :--- |
+| AGENT-001 | Successful task without tools | 1–3 | DEFERRED_HOME |
+| AGENT-002 | Successful task with approved tool execution | 3–4 | DEFERRED_HOME |
+| AGENT-003 | Denied or expired approval | 4 | DEFERRED_HOME |
+| AGENT-004 | Rate limit and safe zero-cost model failover | 1–3 | DEFERRED_HOME |
+| AGENT-005 | No eligible zero-cost model | 1–2 | DEFERRED_HOME |
+| AGENT-006 | Insufficient mandatory context budget | 1–2 | DEFERRED_HOME |
+| AGENT-007 | Cancellation during stream/tool execution | 3–5 | DEFERRED_HOME |
+| AGENT-008 | Unknown tool outcome and reconciliation | 3–4 | DEFERRED_HOME |
+| AGENT-009 | Crash and restart recovery | 3–5 | DEFERRED_HOME |
+| AGENT-010 | Duplicate/stale events and capacity exhaustion | 1, 3–5 | DEFERRED_HOME |
+
+## DOMAIN-REVIEW-001 consolidated register
+
+## DOMAIN-REVIEW-001-FIX verification delta
+
+| Item | Exact pending tests | Status |
+| :--- | :--- | :--- |
+| DOMAIN-REVIEW-001-FIX-CONTEXT | `mandatory_context_may_exceed_category_quota_within_global_budget`; `mandatory_context_still_rejects_global_budget_overflow` | DEFERRED_HOME |
+| DOMAIN-REVIEW-001-FIX-GATEWAY | `provider_rejection_removes_request_and_reservation`; `provider_transport_preserves_unknown_reservation`; `dispatch_rejects_duplicate_and_capacity_before_provider_start`; `event_capacity_rejects_new_events_without_eviction` | DEFERRED_HOME |
+
+### Historical evidence
+
+| Item | Evidence | Status |
+| :--- | :--- | :--- |
+| REBUILD-004-BASELINE | 71 behavioral tests across the four Orbit domain crates, previously recorded as pass | VERIFIED-HISTORICAL; do not extend to current uncompiled changes |
+
+### Implementation blockers before verification
+
+| Order | Dependency | Scope | Status |
+| :--- | :--- | :--- | :--- |
+| 1 | Verify required/category accounting fix | `orbit_agent/src/context.rs:641-650` | DEFERRED_HOME |
+| 2 | Integrate permission revalidation at dispatch and invalidate approvals on restart | `orbit_agent` coordinator/gateway/tool boundary | NOT_IMPLEMENTED |
+| 3 | Record reservation/intent before provider side effect and bound gateway state | `orbit_agent/src/gateway.rs:220-244`, `:132-134` | NOT_IMPLEMENTED |
+| 4 | Add explicit local MCP/network capability policy and target validation | `orbit_core` + execution adapters | NOT_IMPLEMENTED |
+
+### HOME_MODE execution order
+
+1. Resolve items 1–4 above and preserve the existing 71-test baseline.
+2. Run `cargo check -p orbit_core -p orbit_models -p orbit_tasks -p orbit_agent --locked`.
+3. Run the named context and tool tests from `VERIFICATION_DEBT.md`, then the full `cargo test -p orbit_core -p orbit_models -p orbit_tasks -p orbit_agent --locked` suite.
+4. Run targeted `cargo fmt ... -- --check` and clippy after compile/test; only then run native persistence/execution-boundary tests.
+
+### Newly prepared tests pending HOME_MODE
+
+| Suite | Exact test names | Dependency | Status |
+| :--- | :--- | :--- | :--- |
+| Context | `budget_reserves_output_and_safety_margin_without_truncation`; `budget_rejects_checked_arithmetic_overflow`; `deduplication_keeps_distinct_revisions_and_order_is_deterministic`; `unresolved_tool_result_is_required_and_untrusted`; `handoff_reconstructs_checkpoint_for_smaller_replacement_context`; `optimization_preserves_mandatory_context_and_tracks_savings`; `unchanged_reference_is_reused_only_for_matching_revision`; `model_failover_recalculates_bounded_category_budget`; `session_history_is_bounded_and_zero_budget_keeps_required_error` | Context defect resolution, compile | DEFERRED_HOME |
+| Tool permissions | `unknown_and_missing_policy_default_to_safe_decisions`; `permission_is_scoped_to_task_workspace_and_kind`; `scoped_sensitive_action_requires_explicit_approval`; `approval_is_bound_once_and_rejects_replay_expiry_and_mismatch`; `policy_cancellation_unknown_outcome_and_untrusted_content_override_approval`; `capacities_bound_permission_approval_and_audit_state` | Permission integration, compile | DEFERRED_HOME |
+
 ## M0-HOME-001 current result
 
 | Item | Scope | Exact evidence | Result | Status |
@@ -35,6 +312,17 @@
 | M0-RECOVERY-STANDALONE | `native/crates/orbit_agent/` | Kiểm tra recovery crate độc lập | `cargo check -p orbit_agent` và `cargo test -p orbit_agent` | 8 tests pass; không suy ra full integration | Minimal workspace | TRUNG BÌNH | PASS — STANDALONE ONLY |
 
 ## Recovery domain verification debt
+
+## STORE-DESIGN-001 verification debt
+
+| Item | Scope | Exact evidence/test | Expected result | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| STORE-DESIGN-ROUNDTRIP | Future `orbit_store` adapter | HOME_MODE integration fixture | All durable domain records round-trip with stable identities | DEFERRED_HOME |
+| STORE-DESIGN-TRANSACTION | Store transaction boundary | HOME_MODE rollback/interrupted-write test | Failed transaction leaves no dispatchable intent | DEFERRED_HOME |
+| STORE-DESIGN-RECOVERY | Restart task/journal/reservation restore | HOME_MODE crash-recovery harness | Unknown effects/reservations reconcile; no automatic replay | DEFERRED_HOME |
+| STORE-DESIGN-SCHEMA | Store migrations/versioning | HOME_MODE migration fixture | Compatible migration succeeds; incompatible version fails closed | DEFERRED_HOME |
+| STORE-DESIGN-CORRUPTION | Corrupt/truncated DB | HOME_MODE corruption fixture | Dispatch disabled; source preserved; no empty replacement claimed as recovery | DEFERRED_HOME |
+| STORE-DESIGN-SECURITY | Approvals/retention/credentials | HOME_MODE security fixture | Approvals invalidated; bounds enforced; credentials isolated/no secrets persisted | DEFERRED_HOME |
 
 | Item | Scope | Mục tiêu | Command | Expected | Dependency | Priority | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -119,3 +407,72 @@ Hàng đợi kiểm thử build và runtime để Product Owner chạy batch t�
 4. Mở `d:\projects\orbit_ide\native` (local fork workspace đã tạo trong CORE-001).
 5. Chạy các lệnh theo hàng đợi trên, ghi kết quả vào cột Status.
 6. Không chạy `cargo clean`, không tải toàn bộ dependency chỉ để chứng minh feasibility.
+- UI-007 latest static evidence: node --check passed for 11 prototype JS files; prototype/tests/ui007_regression.js passed 5 checks. Browser/runtime debt remains open.
+- UI-008-CODE-REVIEW | DEFERRED_HOME | Verify changed-file navigation, unified/side-by-side, status grouping, origin ownership, scoped/conflicting undo, execution log, staged separation and explicit commit confirmation in approved browser/native environment.
+- UI-009-CLI | DEFERRED_HOME | Verify interactive/non-interactive command contracts, stdout/stderr, exit codes, TTY width/Unicode fallback, Ctrl+C/EOF, headless approval denial and IDE/CLI handoff against the shared runtime.
+- Latest static result: 12 JS syntax checks passed; UI-007/UI-008 regression passed 10 checks; UI-009 CLI preview passed 6 checks. HOME_MODE CLI/runtime verification remains open.
+- UI-010-CONTEXT-CONTROLS | DEFERRED_HOME | Verify context window/category accounting, mandatory preservation, revision references, smaller-model warning and provider usage separation in native/browser runtime.
+- UI-010-PERMISSION-CONTROLS | DEFERRED_HOME | Verify Allow/RequireApproval/Deny, approval expiry/replay/mismatch, cancellation pending, OutcomeUnknown reconciliation and sequential-slot preservation against existing domain APIs.
+- Latest static result: 13 JS syntax checks passed; UI-007/UI-008 passed 10 checks, UI-009 passed 6 and UI-010 passed 13. HOME_MODE execution remains required.
+- UI-010-HOTFIX-BROWSER | DEFERRED_HOME | Execute the full viewport/DPI/taskbar/zoom/terminal/conversation/multiline/EN-VI matrix; confirm composer and send button remain visible and no Notification/DND controls appear in Agent workspace.
+- Latest static result: 14 JS syntax checks passed; UI-007/UI-008 10, UI-009 6, UI-010 context 13 and hotfix layout 7 checks passed. HOME_MODE browser matrix remains required.
+- UI-011-VISUAL-APPROVAL | DEFERRED_HOME | Owner visual review of Monolith v2.0 at approved viewport/DPI/responsive matrix; confirm all UI-006–UI-010 functionality and no dashboard/blur/overflow regressions before Design Freeze.
+- Latest static result: 15 JS syntax checks passed; UI-007/UI-008 10, UI-009 6, UI-010 context 13, hotfix 7 and UI-011 visual-system 12 checks passed. UI-011 visual approval remains DEFERRED_HOME.
+- UI-011-STRUCTURE | DEFERRED_HOME | Validate conversation-dominant hierarchy, overflow control discoverability, plan/tool activity density, changed-files review, composer visibility and notification settings placement against actual interface.
+- UI-011 final static evidence: 15 JS syntax checks and 48 prototype regression checks passed; owner/browser/native review remains DEFERRED_HOME.
+- UI-011-FIX browser evidence: Playwright MCP đã xác minh local Live Server tại 1280x720, 1440x900, 1920x1080; đã sửa Orb inline positioning và xác nhận composer/status, notification/DND, reduced motion, console 0 error. Còn DPI/font scaling, taskbar/zoom, 9 routes/overlays, EN/VI visual audit và owner approval.
+- UI-011-FIX-02-ORB | PARTIAL | Dedicated 42px flex row and static Orb placement verified by Playwright with zero adjacent-control intersections; 8 targeted checks pass. Narrow resize drag completion, zoom/DPI/taskbar, long EN/VI labels and owner visual approval remain deferred.
+- UI-011-FIX-03-RESIZE | PARTIAL | Pointer-driven sidebar/Agent/bottom splitters verified with real Playwright mouse interactions at 1280x720, 1440x900, 1920x1080; min/max, outside release, double-click reset, persistence, mode switch and hide/show covered. 13 targeted checks pass; DPI/zoom/taskbar, full route audit, owner approval and native validation remain deferred.
+- UI-011-FIX-04-ADAPTIVE | PARTIAL | Agent panel drag sequence reached 260/300/360/420/500/600px; narrow composer uses accessible mode select and wrapped controls/files, wide composer retains segmented modes. 13 targeted checks pass; DPI/zoom/taskbar, full route audit, owner approval and native validation remain deferred.
+- IDE-CORE-001-IDE-BASELINE | DEFERRED_HOME | Execute in dependency order: native compile/startup → workspace/project restore → filesystem/save/buffer/tabs/splits → editor/search/keymap → terminal/Problems → Git → LSP → debugger/extensions/settings → Orbit context/permission bridge. Record exact acceptance test names and keep prototype synthetic evidence separate.
+- IDE-CORE-002-PREVIEW | PARTIAL | Prototype implementation and Playwright evidence complete; run `ide_core_002_preview.js` plus the 94 existing checks in OFFICE_MODE. HOME_MODE must execute native workspace/project/editor tests before any real filesystem or permission integration is accepted.
+- UI-011-FIX-UX | DEFERRED_HOME | Owner/browser review of Agents hierarchy, 30–32% panel sizing, composer mode/model/send/stop, plan/tool inline density, context chip removal, safe review/undo, Orb placement and all prior UI functionality.
+
+## TOOL-RUNTIME-001 HOME_MODE queue
+
+1. Re-run the bounded Orbit tool regression with pinned Rust 1.100.0 MSVC when source changes; retain `cargo test --offline --locked -j 1 -p orbit_store -p orbit_agent` as the focused gate.
+2. Keep native command/file effects behind workspace, permission, durable-intent and revision checks; do not infer OS sandboxing from these in-process fixtures.
+3. Next item: `REVIEW-001` — local Git/diff review, user-change attribution, safe accept/reject and conflict-aware undo; no reset/clean/remote operations.
+4. Open debt before native release: dirty-buffer/editor bridge, LSP activation/diagnostics, symlink privilege fixture, cross-process ownership and full review UI.
+
+## REVIEW-001 HOME_MODE queue
+
+1. Preserve the typed change ledger and exact-revision reject boundary; no reset/clean/remote operation.
+2. Next item after owner review: `SKILLS-MCP-001` — bounded local skill/MCP capability registry with explicit activation and fail-closed unknown servers.
+3. Keep open: native dirty-buffer/user-origin integration, Git fixture/helper audit, hunk diff model/UI, durable review restore and undo for non-added files.
+
+## ORBIT-MASTER-REVIEW-001 HOME_MODE queue
+
+1. `SKILLS-MCP-001` is not implemented in the current repository; do not infer it from upstream Zed MCP/UI code.
+2. Next concrete product task: implement and verify Orbit-owned durable journal/checkpoint/quota/review restoration plus an isolated process-interruption harness, without release build or launch.
+3. Then connect native dirty-buffer revision checks before re-enabling any Agent file mutation against open buffers.
+4. Keep Agent command execution `Unavailable` until an approved OS-backed sandbox exists; explicit user terminal functionality remains outside this Orbit tool boundary.
+5. Historical `agent_ui` result remains `165/615 PASS, 450 FAIL`, classified as environment/fixture debt; no claim that representative tests resolve the full suite.
+## IDE-CORE-003 HOME_MODE queue
+
+1. Reconcile source inventory and preserve synthetic-only boundary.
+2. Run native metadata/compile and existing 71-test Orbit baseline; do not infer editor capability from prototype checks.
+3. Execute IDE-CORE-003 native editor acceptance in dependency order: Zed editor/language/theme/settings integration, real buffer/input/clipboard, diagnostics/LSP, Git gutter/blame, folding and symbols, then settings restore and performance.
+4. Run browser acceptance for IME/clipboard, real zoom/DPI/taskbar, 1280x720/1440x900/1920x1080, narrow Agent focus, all routes/overlays and owner visual review.
+5. Record exact failures and close only evidence-backed entries; keep native/runtime and Design Freeze debt open otherwise.
+## AGENT-RUNTIME-001 — 2026-12-13
+
+- Targeted verification PASS: pinned Rust 1.100.0 MSVC `cargo fmt --all -- --check`; offline locked four-crate regression (`orbit_core`, `orbit_models`, `orbit_tasks`, `orbit_agent`) with 111 tests passed; focused `agent_ui::orbit_management` 5/5 passed; targeted Clippy for `orbit_agent` and `agent_ui` with `-D warnings`; `cargo check --offline --locked -j 1 -p zed --bin orbit`; `git diff --check`.
+- Unfiltered `agent_ui --lib` was observed at 165/615 passed and 450 failed in unrelated Zed fixture/runtime tests; retained as `BLOCKED_ENVIRONMENT`, not converted to a PASS claim.
+- No release compilation, executable launch, provider network call, real tool/MCP/shell execution, or durable restart test.
+- Next queue item: AGENT-RUNTIME-002 — worker lifecycle, bounded async adapter and controlled CLI/GPUI subscriptions; preserve synthetic fixtures and no-side-effect gate.
+
+## AGENT-RUNTIME-002 — 2026-12-13
+
+- Targeted verification PASS: pinned Rust 1.100.0 MSVC fmt; offline locked four-crate regression with 118 tests passed; focused `agent_ui::orbit_management` 5/5 passed; targeted Clippy `orbit_agent`/`agent_ui` with `-D warnings`; `cargo check --offline --locked -j 1 -p zed --bin orbit`; `git diff --check`.
+- Existing unfiltered `agent_ui --lib` remains `BLOCKED_ENVIRONMENT` at 165/615 passed and 450 failed. Three representative failures all stop at missing `settings/default.json` in `crates/util/src/util.rs:656`; no Orbit regression was observed in those samples.
+- No release compilation, executable launch, real provider request, shell/MCP/file executor or durable restart test.
+- Next queue item: `GATEWAY-001` — real provider gateway integration behind the same fail-closed injection and Zero Cost Lock boundaries.
+
+## GATEWAY-001 — 2026-12-13
+
+- Provider implementation verification PASS_WITH_LIVE_INFERENCE_NOT_RUN: Groq/OpenRouter adapters use the pinned workspace `http_client` and `open_ai` SSE parser; official Groq Chat Completions and OpenRouter SSE compatibility were reviewed before implementation ([Groq API Reference](https://console.groq.com/docs/api-reference), [OpenRouter support](https://openrouter.ai/support/)).
+- Deterministic provider fixtures: 7/7 PASS, including auth redaction, request serialization, unicode/multiple SSE events, usage, 401/403/429/5xx classification, incomplete/malformed/oversized stream, destination policy, no-follow/timeout metadata, Zero Cost Lock, background worker delivery and cancellation.
+- Regression verification: 125 tests PASS across `orbit_core`, `orbit_models`, `orbit_tasks`, `orbit_agent`; `cargo fmt --all -- --check`, targeted Clippy `orbit_agent -D warnings` and `cargo check --offline --locked -j 1 -p zed --bin orbit` PASS.
+- No release compilation, executable launch, live provider call, Zed credential access, tool/MCP/shell execution or durable persistence work. Live status remains `LIVE_INFERENCE_NOT_RUN`.
+- Next queue item after owner acceptance: `STORE-001` for durable Orbit-scoped credentials and restart recovery; no automatic paid fallback or overage path.

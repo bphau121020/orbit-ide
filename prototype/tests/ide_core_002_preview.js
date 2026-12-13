@@ -1,0 +1,33 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const state = fs.readFileSync('prototype/js/state.js', 'utf8');
+const views = fs.readFileSync('prototype/js/views-core.js', 'utf8');
+const app = fs.readFileSync('prototype/js/app.js', 'utf8');
+const shell = fs.readFileSync('prototype/js/shell.js', 'utf8');
+const styles = fs.readFileSync('prototype/styles/shell.css', 'utf8');
+
+assert.match(views, /data-action="new-file"/);
+assert.match(views, /data-action="new-folder"/);
+assert.match(views, /data-action="refresh-files"/);
+assert.match(views, /data-action="collapse-folders"/);
+assert.match(views, /data-action="context-rename"/);
+assert.match(views, /data-action="context-delete"/);
+assert.match(views, /data-action="context-copy-path"/);
+assert.match(views, /data-action="context-add-agent"/);
+assert.match(views, /editor-textarea/);
+assert.match(views, /data-action="save-file"/);
+assert.match(views, /data-action="save-all"/);
+assert.match(state, /function commitExplorerInput/);
+assert.match(state, /Tên đã tồn tại/);
+assert.match(state, /function deleteSyntheticEntry/);
+assert.match(state, /function updateFileContent/);
+assert.match(state, /function undoFile/);
+assert.match(state, /function redoFile/);
+assert.match(state, /function openQuickOpen/);
+assert.match(app, /contextmenu/);
+assert.match(app, /e\.key\.toLowerCase\(\) === 's'/);
+assert.match(app, /Store\.openQuickOpen\(\)/);
+assert.match(shell, /cmd-quick-open/);
+assert.match(styles, /\.explorer-context-menu/);
+console.log('IDE-CORE-002 preview: 23 checks passed');

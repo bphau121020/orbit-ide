@@ -97,6 +97,13 @@ fn main() {
                 .and_then(|p| p.parent())
                 .expect("Failed to find target directory");
 
+            let target_dir = if target_dir.ends_with("build") {
+                target_dir
+                    .parent()
+                    .expect("Missing Cargo profile directory")
+            } else {
+                target_dir
+            };
             let conpty_dll_target = target_dir.join("conpty.dll");
             let open_console_target = target_dir.join("OpenConsole.exe");
 
@@ -124,15 +131,16 @@ fn main() {
                 Ok(output) if output.status.success() => {
                     println!("Downloaded conpty nupkg successfully");
 
-                    let extract_script = format!(
-                        "$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
-                        nupkg_path.display(),
-                        extract_dir.display()
-                    );
-
-                    let extract_result = Command::new("powershell")
-                        .args(["-NoProfile", "-NonInteractive", "-Command", &extract_script])
-                        .output();
+                    let extract_result = std::fs::create_dir_all(&extract_dir).and_then(|_| {
+                        Command::new("tar")
+                            .args([
+                                "-xf",
+                                nupkg_path.to_str().unwrap(),
+                                "-C",
+                                extract_dir.to_str().unwrap(),
+                            ])
+                            .output()
+                    });
 
                     match extract_result {
                         Ok(output) if output.status.success() => {
@@ -181,10 +189,7 @@ fn main() {
                             );
                         }
                         Err(e) => {
-                            println!(
-                                "cargo::warning=Failed to run PowerShell for extraction: {}",
-                                e
-                            );
+                            println!("cargo::warning=Failed to run tar for extraction: {}", e);
                         }
                     }
                 }

@@ -445,7 +445,9 @@ impl Copilot {
         awaiting_sign_in_after_start: bool,
         cx: &mut Context<Self>,
     ) {
-        if DisableAiSettings::get_global(cx).disable_ai {
+        if !orbit_core::LocalFirstPolicy::hosted_ai_enabled()
+            || DisableAiSettings::get_global(cx).disable_ai
+        {
             return;
         }
         if !matches!(self.server, CopilotServer::Disabled) {

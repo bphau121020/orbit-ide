@@ -8,6 +8,7 @@ use futures::channel::mpsc;
 use futures::{Future, StreamExt};
 use gpui::{App, AppContext as _, BackgroundExecutor, Task};
 use http_client::{self, AsyncBody, HttpClient, HttpClientWithUrl, Method, Request};
+use orbit_core::LocalFirstPolicy;
 use parking_lot::Mutex;
 use regex::Regex;
 use release_channel::ReleaseChannel;
@@ -708,6 +709,9 @@ impl Telemetry {
         };
 
         let request = self.build_request(json_bytes, &request_body)?;
+        if !LocalFirstPolicy::telemetry_upload_enabled() {
+            return Ok(());
+        }
         let response = self.http_client.send(request).await?;
         if response.status() != 200 {
             log::error!("Failed to send events: HTTP {:?}", response.status());

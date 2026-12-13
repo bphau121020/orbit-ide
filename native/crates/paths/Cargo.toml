@@ -16,7 +16,10 @@ path = "src/paths.rs"
 doctest = false
 
 [dependencies]
+sha2.workspace = true
 const_format.workspace = true
 dirs.workspace = true
 ignore.workspace = true
+orbit_core.workspace = true
+thiserror.workspace = true
 util.workspace = true

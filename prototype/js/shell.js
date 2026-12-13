@@ -15,9 +15,16 @@ window.Orbit.Shell = (function () {
 
   function getCommands(state) {
     var cmds = [
+      { id: 'cmd-quick-open', label: 'Go to File: Quick Open', aliases: ['quick open', 'file finder'], shortcut: 'Ctrl+P', run: function () { Store.openQuickOpen(); } },
+      { id: 'cmd-save', label: 'File: Save Synthetic Buffer', aliases: ['save'], shortcut: 'Ctrl+S', run: function () { Store.saveFile(state.activeTabId); } },
+      { id: 'cmd-save-all', label: 'File: Save All Synthetic Buffers', aliases: ['save all'], shortcut: 'Ctrl+K S', run: function () { Store.saveAllFiles(); } },
+      { id: 'cmd-new-file', label: 'Explorer: New Synthetic File', aliases: ['new file'], shortcut: '', run: function () { Store.beginExplorerInput('file'); } },
+      { id: 'cmd-new-folder', label: 'Explorer: New Synthetic Folder', aliases: ['new folder'], shortcut: '', run: function () { Store.beginExplorerInput('folder'); } },
+      { id: 'cmd-refresh-explorer', label: 'Explorer: Refresh Synthetic Files', aliases: ['refresh explorer'], shortcut: '', run: function () { Store.showToast('Explorer refreshed (Synthetic FS).', 'info'); } },
       { id: 'cmd-welcome', label: 'View: Open Welcome & Projects', aliases: ['home', 'projects'], shortcut: 'Ctrl+O', run: function () { Store.setView('welcome'); } },
       { id: 'cmd-editor', label: 'View: Open Main Editor', aliases: ['code', 'editor'], shortcut: 'Ctrl+1', run: function () { Store.setView('editor'); } },
       { id: 'cmd-agent', label: 'View: Open Agent Workspace (Full)', aliases: ['agent', 'session'], shortcut: 'Ctrl+2', run: function () { Store.setView('agent'); } },
+      { id: 'cmd-review', label: 'View: Open Code Review', aliases: ['review', 'diff', 'changes'], shortcut: 'Ctrl+Shift+D', run: function () { Store.setView('review'); } },
       { id: 'cmd-models', label: 'View: Open Model Intelligence', aliases: ['models', 'routing'], shortcut: 'Ctrl+3', run: function () { Store.setView('models'); } },
       { id: 'cmd-obs', label: 'View: Open AI Observatory', shortcut: 'Ctrl+4', run: function () { Store.setView('observatory'); } },
       { id: 'cmd-tasks', label: 'View: Open Task Workspace', aliases: ['tasks', 'queue', 'kanban'], shortcut: 'Ctrl+5', run: function () { Store.setView('tasks'); } },
@@ -56,6 +63,7 @@ window.Orbit.Shell = (function () {
   function renderMainStage(state) {
     if (state.activeView === 'welcome') return Core.renderWelcome(state);
     if (state.activeView === 'agent') return Core.renderAgentWorkspace(state, false);
+    if (state.activeView === 'review') return Core.renderChangeReviewWorkspace(state);
     if (state.activeView === 'models') return AI.renderModelIntelligence(state);
     if (state.activeView === 'observatory') return AI.renderObservatory(state);
     if (state.activeView === 'tasks') return Ops.renderTaskWorkspace(state);
@@ -67,7 +75,7 @@ window.Orbit.Shell = (function () {
 
   function renderPalette(state) {
     if (!state.paletteOpen) return '';
-    var cmds = getCommands(state);
+    var cmds = state.paletteMode === 'files' ? state.files.filter(function (file) { return file.type === 'file'; }).map(function (file) { return { id: 'quick-open-' + file.id, label: file.path, aliases: [file.name], shortcut: '', run: function () { Store.openFileTab(file.id); } }; }) : getCommands(state);
     var q = state.paletteQuery.trim().toLowerCase();
     var filtered = q ? cmds.filter(function (c) { return (c.label + ' ' + (c.aliases || []).join(' ')).toLowerCase().indexOf(q) !== -1; }) : cmds;
     if (!q && Array.isArray(state.layout.recentCommands) && state.layout.recentCommands.length) {
@@ -178,15 +186,16 @@ window.Orbit.Shell = (function () {
           '</div>' +
           Core.renderExplorerTree(state) +
         '</aside>' +
-        '<div class="resize-handle-v' + (showSidebar ? '' : ' is-hidden') + '" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng Sidebar" tabindex="0" data-resize="sidebar"></div>' +
+        Core.renderExplorerContextMenu(state) +
+        '<div class="resize-handle-v' + (showSidebar ? '' : ' is-hidden') + '" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng Sidebar" aria-valuemin="180" aria-valuemax="420" aria-valuenow="' + state.layout.sidebarWidth + '" tabindex="0" data-resize="sidebar"></div>' +
         '<main class="main-column" tabindex="-1" aria-label="Vùng làm việc chính">' +
           '<div class="primary-stage">' + renderMainStage(state) + '</div>' +
-          '<div class="resize-handle-h' + (showBottom ? '' : ' is-hidden') + '" role="separator" aria-orientation="horizontal" aria-label="Chỉnh chiều cao Terminal" tabindex="0" data-resize="bottom"></div>' +
+          '<div class="resize-handle-h' + (showBottom ? '' : ' is-hidden') + '" role="separator" aria-orientation="horizontal" aria-label="Chỉnh chiều cao Terminal" aria-valuemin="120" aria-valuemax="480" aria-valuenow="' + state.layout.bottomHeight + '" tabindex="0" data-resize="bottom"></div>' +
           '<section class="bottom-panel' + (showBottom ? '' : ' is-collapsed') + '" style="height:' + state.layout.bottomHeight + 'px" aria-label="Terminal và Problems">' +
             Core.renderBottomPanel(state) +
           '</section>' +
         '</main>' +
-        '<div class="resize-handle-v' + (showAgentPanel ? '' : ' is-hidden') + '" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng Agent Panel" tabindex="0" data-resize="agent"></div>' +
+        '<div class="resize-handle-v' + (showAgentPanel ? '' : ' is-hidden') + '" role="separator" aria-orientation="vertical" aria-label="Chỉnh độ rộng Agent Panel" aria-valuemin="260" aria-valuemax="640" aria-valuenow="' + state.layout.agentWidth + '" tabindex="0" data-resize="agent"></div>' +
         '<aside class="agent-panel' + (showAgentPanel ? '' : ' is-collapsed') + '" style="width:' + state.layout.agentWidth + 'px" aria-label="Agent Workspace Panel">' +
           Core.renderAgentWorkspace(state, true) +
         '</aside>' +
@@ -195,6 +204,7 @@ window.Orbit.Shell = (function () {
         '<div class="status-group">' +
           '<button type="button" class="status-pill" data-action="nav" data-view="editor">' + Icons.get('git') + '<span class="mono truncate">' + C.esc(proj ? proj.branch : 'no-repo') + '</span></button>' +
           '<button type="button" class="status-pill" data-action="toggle-zero-cost">' + Icons.get('lock') + '<span class="' + (state.settings.zeroCostLock ? 'text-success' : 'text-warning') + '">Zero Cost: ' + (state.settings.zeroCostLock ? 'ON' : 'OFF') + '</span></button>' +
+          '<button type="button" class="status-pill notification-bell" data-action="toggle-notification-history" aria-label="Mở Notification Center" title="Notification Center">' + Icons.get('bell') + '<span class="notification-bell-count">' + ((state.layout.notifications && state.layout.notifications.items && state.layout.notifications.items.length) || '') + '</span></button>' +
           '<button type="button" class="status-pill" data-action="toggle-notification-history" aria-label="Mở Notification Center">Notifications</button>' +
           (!showAgentPanel && activeSession && activeSession.status !== 'Paused' ? '<button type="button" class="status-pill text-info" data-action="nav" data-view="agent" title="Agent status while panel hidden"><span class="truncate">Agent: ' + C.esc(activeSession.status) + '</span></button>' : '') +
           '<button type="button" class="status-pill" data-action="nav" data-view="tasks"><span class="truncate">Task: ' + C.esc(runningTask ? runningTask.id : 'Idle') + '</span></button>' +

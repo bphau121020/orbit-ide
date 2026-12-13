@@ -366,7 +366,7 @@ pub fn get_zed_cli_path() -> Result<PathBuf> {
         &["./cli"]
     } else if cfg!(target_os = "windows") {
         // bin/zed.exe is for installed builds, ./cli.exe is for development builds.
-        &["bin/zed.exe", "./cli.exe"]
+        &["bin/orbit.exe", "./cli.exe"]
     } else if cfg!(target_os = "linux") || cfg!(target_os = "freebsd") {
         // bin is the standard, ./cli is for the target directory in development builds.
         &["../bin/zed", "./cli"]
@@ -686,12 +686,15 @@ pub fn dev_repo_root() -> Option<&'static std::path::Path> {
             std::env::current_dir().ok(),
         ];
         candidates.into_iter().flatten().find_map(|start| {
-            Some(
-                start
-                    .ancestors()
-                    .find(|dir| dir.join(".git").exists())?
-                    .to_path_buf(),
-            )
+            let checkout_root = start.ancestors().find(|dir| dir.join(".git").exists())?;
+            let nested_workspace = checkout_root.join("native");
+            if nested_workspace.join("Cargo.toml").is_file()
+                && nested_workspace.join("assets").is_dir()
+            {
+                Some(nested_workspace)
+            } else {
+                Some(checkout_root.to_path_buf())
+            }
         })
     })
     .as_deref()
@@ -1069,6 +1072,17 @@ mod tests {
         assert!(
             FsEmbedTestAssets::get("Cargo.toml").is_none(),
             "get should filter files excluded by the globs"
+        );
+    }
+
+    #[test]
+    fn dev_repo_root_resolves_nested_native_workspace() {
+        let root = dev_repo_root().expect("development workspace root should resolve");
+        assert!(root.join("Cargo.toml").is_file());
+        assert!(root.join("assets/settings/default.json").is_file());
+        assert!(
+            root.join("assets/settings/default_semantic_token_rules.json")
+                .is_file()
         );
     }
 

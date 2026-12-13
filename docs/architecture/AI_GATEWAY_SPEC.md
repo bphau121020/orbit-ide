@@ -6,6 +6,14 @@
 
 Domain layer không gửi request, không sở hữu credential, không parse provider protocol, không persistence và không tự retry/poll. Gateway tương lai phải revalidate access, terms, cost, quota và freshness ngay trước dispatch; provider runtime integration vẫn chưa được verify.
 
+## UI-007 conversation boundary
+
+The AI Gateway serves both the IDE conversation surface and the standalone Agent CLI through one runtime-neutral contract. A conversation session is a bounded ordered history of user messages, assistant responses, structured tool-activity summaries, follow-ups and checkpoint references. The gateway returns typed stream events; presentation layers render them but do not execute tools or infer authorization from message content.
+
+Mode semantics are `Ask` (answer-focused), `Agent` (default, may propose typed tools after permission revalidation), `Plan` (persist a plan without execution by default) and `Queue` (explicitly enqueue optional orchestration). Session resume, stop and retry preserve task/attempt identity rules from `AGENT_RUNTIME_SPEC.md`; retry creates a new attempt and never replays an uncertain side effect.
+
+Change review is a local read model sourced from journal/checkpoint evidence: path, file status, additions, deletions, origin classification, inline excerpt and undo scope. Git status/history and remote connectivity are separate observations. The gateway must never report commit/push unless an explicit future command produces confirmed evidence. Prototype-only synthetic events must be visibly labeled and cannot be treated as provider usage or repository state.
+
 ## 1. Mục đích
 
 Unified AI Gateway thống nhất việc gọi language model qua nhiều provider, tái chọn abstraction hiện có của Zed (`language_models`). Gateway chạy trên background task, không block UI thread.

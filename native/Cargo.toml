@@ -275,8 +275,10 @@ members = [
     "tooling/perf",
     "tooling/xtask",
     "crates/orbit_agent",
+    "crates/orbit_cli",
     "crates/orbit_core",
     "crates/orbit_models",
+    "crates/orbit_store",
     "crates/orbit_tasks",
 ]
 default-members = ["crates/zed"]
@@ -291,8 +293,10 @@ edition = "2024"
 # Workspace member crates
 #
 
+orbit_agent = { path = "crates/orbit_agent" }
 orbit_core = { path = "crates/orbit_core" }
 orbit_models = { path = "crates/orbit_models" }
+orbit_store = { path = "crates/orbit_store" }
 orbit_tasks = { path = "crates/orbit_tasks" }
 
 acp_thread = { path = "crates/acp_thread" }

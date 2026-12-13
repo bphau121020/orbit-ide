@@ -21,7 +21,7 @@
 ## Điều kiện mở khóa `DESIGN_FROZEN` & `ARCH-001`
 
 - Product Owner đã phê duyệt Design Freeze v1.3.0 (baseline Monolith Fluid Experience).
-- `ARCH-001` đã bắt đầu và hoàn tất báo cáo `docs/reports/ARCH-001.md` (trạng thái `PARTIAL` do chưa build native).
+- `ARCH-001` đã bắt đầu và hoàn tất báo cáo `docs/archive/reports/ARCH-001.md` (trạng thái `PARTIAL` do chưa build native).
 - Nếu có yêu cầu chỉnh sửa từ Product Owner, tạo task bổ sung xác định rõ phạm vi trước khi chuyển trạng thái sang `DESIGN_FROZEN`.
 ## UI-005 v1.3.0 Review Gate
 
@@ -31,7 +31,7 @@
 
 ## UI-005-FIX Gate
 
-- Requirement coverage và Store-level regression đã được bổ sung trong `docs/reports/UI-005-FIX.md`.
+- Requirement coverage và Store-level regression đã được bổ sung trong `docs/archive/reports/UI-005-FIX.md`.
 - Browser runtime audit và Product Owner visual review vẫn bắt buộc trước `DESIGN_FROZEN`.
 3. `docs/design/DESIGN_SYSTEM.md` — Phân tầng 4 bề mặt, quy tắc overflow & kiểm toán WCAG 2.1 AA/AAA trên nền v1.2.0.
 4. `docs/design/INFORMATION_ARCHITECTURE.md` — 10 màn hình, điều hướng bàn phím và quy tắc resize/collapse.
@@ -43,7 +43,7 @@
 
 ## Điều kiện mở khóa `DESIGN_FROZEN` & `ARCH-001`
 
-- Product Owner trực tiếp trải nghiệm `prototype/` theo checklist `Manual Review` trong `docs/reports/UI-002.md` và xác nhận duyệt UI/UX.
+- Product Owner trực tiếp trải nghiệm `prototype/` theo checklist `Manual Review` trong `docs/archive/reports/UI-002.md` và xác nhận duyệt UI/UX.
 - Nếu có yêu cầu chỉnh sửa từ Product Owner, tạo task bổ sung xác định rõ phạm vi trước khi chuyển trạng thái sang `DESIGN_FROZEN`.
 ## UI-005 v1.3.0 Review Gate
 
@@ -53,5 +53,8 @@
 
 ## UI-005-FIX Gate
 
-- Requirement coverage và Store-level regression đã được bổ sung trong `docs/reports/UI-005-FIX.md`.
+- Requirement coverage và Store-level regression đã được bổ sung trong `docs/archive/reports/UI-005-FIX.md`.
 - Browser runtime audit và Product Owner visual review vẫn bắt buộc trước `DESIGN_FROZEN`.
+## UI-011 — Monolith v2.0 visual review status
+
+`DRAFT_PENDING_VISUAL_APPROVAL`. This is a proposed visual layer over the approved Monolith v1.3 functionality and native architecture. It does not replace or close the v1.3 Design Freeze; no v2.0 Design Freeze is declared until Product Owner visual review and browser acceptance are complete.

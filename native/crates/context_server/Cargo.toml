@@ -16,6 +16,7 @@ doctest = false
 test-support = ["gpui/test-support"]
 
 [dependencies]
+orbit_core.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 async-trait.workspace = true

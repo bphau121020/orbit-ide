@@ -439,6 +439,9 @@ impl LocalLspStore {
     }
 
     fn can_start_language_server(&self, name: &LanguageServerName) -> bool {
+        if !orbit_core::LocalFirstPolicy::background_execution_enabled() {
+            return false;
+        }
         self.language_server_start_overrides
             .get(name)
             .copied()
