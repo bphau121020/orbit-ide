@@ -7,6 +7,7 @@ use crate::{
 use orbit_store::OrbitStore;
 use std::collections::VecDeque;
 use std::fmt;
+use std::path::Path;
 use std::sync::{
     Arc, Condvar, Mutex,
     mpsc::{self, Receiver, SyncSender, TrySendError},
@@ -279,6 +280,10 @@ impl GpuiRuntimeClient {
     pub fn events(&self, timeout: Duration) -> Result<RuntimeEventBatch, RuntimeWorkerError> {
         self.client.wait_for_events(timeout)
     }
+
+    pub fn drain_events(&self, limit: usize) -> Result<RuntimeEventBatch, RuntimeWorkerError> {
+        self.client.drain_events(limit)
+    }
 }
 
 impl Clone for CliRuntimeClient {
@@ -360,6 +365,10 @@ impl CliRuntimeClient {
         self.client.wait_for_events(timeout)
     }
 
+    pub fn drain_events(&self, limit: usize) -> Result<RuntimeEventBatch, RuntimeWorkerError> {
+        self.client.drain_events(limit)
+    }
+
     pub fn command(
         &self,
         command: RuntimeCommand,
@@ -427,6 +436,17 @@ impl AgentRuntimeWorker {
         AgentSessionDriver::new_default_with_store(store)
             .map_err(RuntimeWorkerError::command)
             .and_then(|driver| Self::start(driver, config))
+    }
+
+    pub fn start_default_with_store_path(
+        path: impl AsRef<Path>,
+        config: RuntimeWorkerConfig,
+    ) -> Result<Self, RuntimeWorkerError> {
+        let store = Arc::new(
+            OrbitStore::open(path)
+                .map_err(|error| RuntimeWorkerError::command(RuntimeError::Store(error)))?,
+        );
+        Self::start_default_with_store(store, config)
     }
 
     pub fn client(&self) -> RuntimeClient {

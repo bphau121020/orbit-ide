@@ -33,10 +33,23 @@ pub enum ToolOutcome {
 pub enum ToolValue {
     None,
     Text(String),
+    Diagnostics(Vec<DiagnosticRecord>),
     Bytes { size: usize, sha256: String },
     Entries(Vec<String>),
     Metadata(FileMetadata),
     Command(CommandOutput),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiagnosticRecord {
+    pub path: String,
+    pub start_line: u32,
+    pub start_column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+    pub severity: String,
+    pub message: String,
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -61,8 +61,9 @@ pub use tool_permissions::{
     PermissionReason, ToolKind, ToolPermission, ToolPermissionEngine, ToolRequest,
 };
 pub use tools::{
-    CommandOutput, CommandSpec, FileMetadata, NativeBufferCoordinator, ToolError, ToolOperation,
-    ToolOutcome, ToolRegistry, ToolResult, ToolValue, WorkspaceBoundary, content_revision,
+    CommandOutput, CommandSpec, DiagnosticRecord, FileMetadata, NativeBufferCoordinator, ToolError,
+    ToolOperation, ToolOutcome, ToolRegistry, ToolResult, ToolValue, WorkspaceBoundary,
+    content_revision,
 };
 pub use worker::{
     AgentRuntimeWorker, CliRuntimeClient, GpuiRuntimeClient, RuntimeClient, RuntimeCommandTicket,

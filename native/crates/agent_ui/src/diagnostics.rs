@@ -2,6 +2,7 @@ use anyhow::Result;
 use gpui::{App, AppContext as _, Entity, Task};
 use language::{Anchor, BufferSnapshot, DiagnosticEntryRef, DiagnosticSeverity, ToOffset};
 use multi_buffer::MultiBuffer;
+use orbit_agent::DiagnosticRecord;
 use project::{DiagnosticSummary, Project};
 use rope::Point;
 use std::{fmt::Write, ops::RangeInclusive, path::Path};
@@ -38,6 +39,56 @@ pub struct DiagnosticsOptions {
     pub include_errors: bool,
     pub include_warnings: bool,
     pub path_matcher: Option<PathMatcher>,
+}
+
+pub fn collect_diagnostic_records(
+    project: Entity<Project>,
+    options: DiagnosticsOptions,
+    cx: &mut App,
+) -> Task<Result<Vec<DiagnosticRecord>>> {
+    let path_style = project.read(cx).path_style(cx);
+    let project_handle = project.downgrade();
+    let diagnostic_summaries: Vec<_> = project
+        .read(cx)
+        .diagnostic_summaries(false, cx)
+        .flat_map(|(path, _, summary)| {
+            let worktree = project.read(cx).worktree_for_id(path.worktree_id, cx)?;
+            let full_path = worktree.read(cx).root_name().join(&path.path);
+            Some((path, full_path, summary))
+        })
+        .collect();
+
+    cx.spawn(async move |cx| {
+        let mut records = Vec::new();
+        for (project_path, path, summary) in diagnostic_summaries {
+            if let Some(path_matcher) = &options.path_matcher
+                && !path_matcher.is_match(&path)
+            {
+                continue;
+            }
+            let has_errors = options.include_errors && summary.error_count > 0;
+            let has_warnings = options.include_warnings && summary.warning_count > 0;
+            if !has_errors && !has_warnings {
+                continue;
+            }
+            if let Some(buffer) = project_handle
+                .update(cx, |project, cx| project.open_buffer(project_path, cx))?
+                .await
+                .log_err()
+            {
+                let snapshot = cx.read_entity(&buffer, |buffer, _| buffer.snapshot());
+                let display_path = path.display(path_style).to_string();
+                collect_buffer_diagnostic_records(
+                    &mut records,
+                    &display_path,
+                    &snapshot,
+                    options.include_warnings,
+                    options.include_errors,
+                );
+            }
+        }
+        Ok(records)
+    })
 }
 
 /// Collects project diagnostics into a formatted string.
@@ -181,6 +232,34 @@ fn collect_buffer_diagnostics(
         }
     }
     found_any
+}
+
+fn collect_buffer_diagnostic_records(
+    records: &mut Vec<DiagnosticRecord>,
+    path: &str,
+    snapshot: &BufferSnapshot,
+    include_warnings: bool,
+    include_errors: bool,
+) {
+    for (_, group) in snapshot.diagnostic_groups(None) {
+        let entry = &group.entries[group.primary_ix];
+        let severity = match entry.diagnostic.severity {
+            DiagnosticSeverity::WARNING if include_warnings => "warning",
+            DiagnosticSeverity::ERROR if include_errors => "error",
+            _ => continue,
+        };
+        let range = entry.range.to_point(snapshot);
+        records.push(DiagnosticRecord {
+            path: path.to_owned(),
+            start_line: range.start.row,
+            start_column: range.start.column,
+            end_line: range.end.row,
+            end_column: range.end.column,
+            severity: severity.to_owned(),
+            message: entry.diagnostic.message.as_str().to_owned(),
+            source: entry.diagnostic.source.clone(),
+        });
+    }
 }
 
 /// Formats a single diagnostic entry as a code excerpt with the diagnostic message.

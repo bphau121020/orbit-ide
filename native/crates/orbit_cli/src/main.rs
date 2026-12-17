@@ -102,6 +102,18 @@ fn run_prompt(mode: AgentMode, prompt: String) -> Result<()> {
         }
         result => println!("{result:?}"),
     }
+    print_runtime_events(&client)?;
+    Ok(())
+}
+
+fn print_runtime_events(client: &orbit_agent::CliRuntimeClient) -> Result<()> {
+    let batch = client.drain_events(128)?;
+    if batch.snapshot_required {
+        println!("runtime_snapshot_required=true");
+    }
+    for event in batch.events {
+        println!("runtime_event={event:?}");
+    }
     Ok(())
 }
 
@@ -189,6 +201,7 @@ fn run_chat() -> Result<()> {
                     "{:?}",
                     client.submit_prompt(Some(session), prompt.to_owned(), now_ms)?
                 );
+                print_runtime_events(&client)?;
             }
             _ => {}
         }
@@ -262,13 +275,36 @@ fn print_mcp() -> Result<()> {
 }
 
 fn profile_path() -> Result<PathBuf> {
+    let require_disposable = std::env::var("ORBIT_REQUIRE_DISPOSABLE_PROFILE")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    if require_disposable && std::env::var("ORBIT_PROFILE_MODE").as_deref() != Ok("disposable") {
+        bail!("verification requires ORBIT_PROFILE_MODE=disposable and an explicit ORBIT_PROFILE");
+    }
+
     if let Some(path) = std::env::var_os("ORBIT_PROFILE") {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
             bail!("ORBIT_PROFILE must be absolute");
         }
+        if require_disposable {
+            let default_profile = default_profile_path()?;
+            if path
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&default_profile.to_string_lossy())
+            {
+                bail!("verification profile must not be the normal Orbit profile");
+            }
+        }
         return Ok(path);
     }
+    if require_disposable {
+        bail!("verification requires an explicit absolute ORBIT_PROFILE");
+    }
+    default_profile_path()
+}
+
+fn default_profile_path() -> Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))

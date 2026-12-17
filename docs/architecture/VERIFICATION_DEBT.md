@@ -490,3 +490,39 @@ Nguồn lịch sử: `docs/archive/reports/UI-005-QA.md`. Browser evidence mới
 | ORBIT-MASTER-REVIEW-001-UI | P2 | GPUI event consumer, conversation streaming and Review Changes controls are not fully wired to Orbit runtime | OPEN |
 | ORBIT-MASTER-REVIEW-001-MILESTONES | P1 | SKILLS/MCP, full CLI shared runtime, E2E, QA, release and final handoff have no verified implementation authority | DEFERRED_MILESTONE |
 
+# ORBIT-PRE-RELEASE-002 - 2026-12-16
+
+- PASS, scoped: `InspectDiagnostics` routes through the existing native project diagnostics service and returns its actual bounded text. A native GPUI end-to-end diagnostic fixture was not run, so visual Problems-panel acceptance remains open.
+- PASS, scoped: shared runtime clients expose non-blocking event draining; isolated CLI `ask` observed `SessionUpdated` and `TurnUpdated`. This is not yet a continuous GPUI subscription or full native event-to-view acceptance.
+- PASS: `orbit_agent` lib 60/60; offline locked check for `orbit_agent`, `orbit_cli`, `agent_ui`; fmt and Clippy `-D warnings` pass; isolated CLI help/status/ask pass; Cargo.lock hash unchanged.
+- OPEN: native unified/side-by-side diff, hunk navigation, accept/reject/undo/conflict UI and continuous worker-event rendering; live provider/MCP; complete CLI matrix; performance baselines; full `agent_ui` regression because the known context-completion test remains bounded/hung. No release build or launch was performed.
+
+# ORBIT-PRE-RELEASE-003 - 2026-12-16
+
+# ORBIT-CORE-ACCEPTANCE-001 - 2026-12-16
+
+# NATIVE-REVIEW-CLOSURE-001 - 2026-12-16
+
+## NATIVE-REVIEW-CLOSURE-001 RESUME - 2026-12-17
+
+- **CLOSED_FOR_SCOPE:** Disposable deterministic Agent mutation fixture reaches native diff rendering and the production review entity path; Accept/Reject state transitions and restart restoration are verified by the fixture.
+- **OPEN / NATIVE-UI:** GPUI `simulate_click` did not dispatch to the labeled Button handlers, so actual native mouse-click acceptance is not promoted to PASS. Dirty-buffer conflict, user-edit conflict, rename/delete presentation and running-executable review remain open.
+- **OPEN / ENVIRONMENT:** Full `agent_ui --lib` regression remains outside this gate because of the known upstream fixture/context-completion environment issue; the consolidated Orbit regression remains `169/169`.
+
+- **CLOSED_FOR_SCOPE:** Orbit records now reach native `BufferDiff`/`MultiBuffer`/`SplittableEditor`; the original side is read-only durable evidence and the modified side is the actual project buffer. Open-file and hunk navigation controls are wired.
+- **CLOSED_FOR_SCOPE:** Accept/Reject/Undo controls dispatch existing `RuntimeCommand` review/undo paths; revision, permission, durable journal, duplicate and conflict handling remain authoritative in `orbit_agent`.
+- **OPEN / NATIVE-UI:** Production UI interactions for create/modify, multiple files/hunks, Accept/Reject/Undo, dirty-buffer conflict and restart disposition were not exercised because no deterministic Agent mutation fixture is exposed by the native worker. Backend regression evidence is not promoted to native PASS.
+- **OPEN / P1:** Rename diff requires a two-path native artifact and remains explicitly unavailable in the Orbit diff pane; records without original content remain unavailable. No unrelated Git working-tree diff is substituted.
+
+- **CLOSED_FOR_SCOPE:** Native `InspectDiagnostics` now exposes typed file identity, source range, severity, message and source through the existing project/buffer service; targeted compile/test and Clippy evidence is PASS.
+- **OPEN / P1:** Orbit changes still lack a native `buffer_diff` review artifact wired to `ChangeRecord`; hunk navigation, side-by-side presentation, Accept/Reject/Undo, conflict handling and restart verification remain required.
+- **OPEN / P1:** Complete native conversation streaming, approval/denial, controlled command outcomes, CLI ownership and disposable-profile E2E have not been accepted as one workflow.
+- **OPEN / POLICY:** Live provider and MCP transport remain not run under local-first/Zero Cost policy. No OS-level sandbox claim is made.
+
+- **PASS, scoped:** AgentPanel has one bounded event-driven GPUI consumer using `WeakEntity`; focused management tests 5/5 and native debug build/startup smoke pass. Full streaming/tool/approval UI lifecycle is not yet accepted.
+- **PASS:** Orbit PE metadata and disposable profile guard are verified. Missing verification profile fails before store access; explicit disposable profile opens successfully. Normal default profile is preserved outside verification mode.
+- **PASS:** consolidated regression 169/169, focused management 5/5, fmt/check/Clippy/diff, final native debug build and disposable launch pass. CLI latency baseline is measured, not optimized without evidence.
+- **OPEN:** native diff/review still lacks actual Orbit `ChangeRecord` diff artifact/hunk/accept/reject UI; diagnostics returns bounded text but not a typed range/severity/navigation result; full CLI lifecycle and actual IDE/CLI command acceptance remain incomplete.
+- **OPEN / POLICY:** live provider inference and MCP process transport/durable execution remain NOT_RUN/disabled by local-first policy. Autonomous commands remain unavailable without OS containment; no sandbox claim is made.
+- **OPEN:** `message_editor::tests::test_context_completion_provider_mentions` remains a bounded hang from prior evidence; root cause is UNKNOWN and no skip/timeout weakening was introduced. Full `agent_ui` regression is not PASS.
+

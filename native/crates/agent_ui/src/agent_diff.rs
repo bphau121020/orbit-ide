@@ -2,8 +2,8 @@ use crate::{Keep, KeepAll, OpenAgentDiff, Reject, RejectAll};
 use acp_thread::{AcpThread, AcpThreadEvent};
 use action_log::{ActionLogTelemetry, LastRejectUndo};
 use agent_settings::AgentSettings;
-use anyhow::Result;
-use buffer_diff::DiffHunkStatus;
+use anyhow::{Result, anyhow};
+use buffer_diff::{BufferDiff, DiffHunkStatus};
 use collections::{HashMap, HashSet};
 use editor::{
     DiffHunkRenderer, Direction, Editor, EditorEvent, EditorSettings, MultiBuffer,
@@ -20,12 +20,17 @@ use gpui::{
 
 use language::{Buffer, Capability, OffsetRangeExt, Point};
 use multi_buffer::PathKey;
+use orbit_agent::{
+    ActionId, ChangeKind, ChangeRecord, GpuiRuntimeClient, ReviewDisposition, RuntimeCommand,
+    RuntimeCommandResult, ToolKind, ToolRequest,
+};
 use project::{Project, ProjectItem, ProjectPath};
 use settings::{Settings, SettingsStore};
 use std::{
     any::{Any, TypeId},
     collections::hash_map::Entry,
     ops::Range,
+    path::Path,
     sync::Arc,
 };
 use ui::{CommonAnimationExt, Divider, IconButtonShape, KeyBinding, Tooltip, prelude::*};
@@ -37,6 +42,561 @@ use workspace::{
     searchable::SearchableItemHandle,
 };
 use zed_actions::assistant::ToggleFocus;
+
+pub(crate) struct OrbitDiffPane {
+    multibuffer: Entity<MultiBuffer>,
+    editor: Entity<SplittableEditor>,
+    project_path: ProjectPath,
+    workspace: WeakEntity<Workspace>,
+    runtime: GpuiRuntimeClient,
+    workspace_root: String,
+    change: ChangeRecord,
+    review_state: String,
+    focus_handle: FocusHandle,
+    _update_task: Task<Result<()>>,
+    _review_task: Task<()>,
+}
+
+impl OrbitDiffPane {
+    pub(crate) fn deploy(
+        change: ChangeRecord,
+        project: Entity<Project>,
+        workspace: WeakEntity<Workspace>,
+        runtime: GpuiRuntimeClient,
+        workspace_root: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Entity<Self>>> {
+        let Some(project_path) = project
+            .read(cx)
+            .find_project_path(Path::new(&change.path), cx)
+        else {
+            return Task::ready(Err(anyhow!(
+                "changed file is outside the active native worktree"
+            )));
+        };
+        let open_buffer = project.update(cx, |project, cx| {
+            project.open_buffer(project_path.clone(), cx)
+        });
+        let workspace = workspace;
+        window.spawn(cx, async move |cx| {
+            let source_buffer = open_buffer.await?;
+            workspace.update_in(cx, |workspace, window, cx| {
+                let source_snapshot = source_buffer.read(cx).snapshot();
+                let Some(base_text) = orbit_base_text(&change) else {
+                    return Err(anyhow!(
+                        "original content evidence is unavailable for this change"
+                    ));
+                };
+                let language = source_buffer.read(cx).language().cloned();
+                let language_registry = source_buffer.read(cx).language_registry();
+                let base_buffer = cx.new(|cx| {
+                    let mut buffer = Buffer::local(base_text, cx);
+                    if let Some(language_registry) = language_registry {
+                        buffer.set_language_registry(language_registry);
+                    }
+                    buffer.set_language(language, cx);
+                    buffer.set_capability(Capability::ReadOnly, cx);
+                    buffer
+                });
+                let diff_buffer = cx.new(|cx| {
+                    BufferDiff::new_with_base_text_buffer(&source_snapshot, base_buffer.clone(), cx)
+                });
+                let pane = cx.new(|cx| {
+                    OrbitDiffPane::new(
+                        change.clone(),
+                        project.clone(),
+                        project_path.clone(),
+                        workspace.weak_handle(),
+                        runtime.clone(),
+                        workspace_root.clone(),
+                        source_buffer.clone(),
+                        diff_buffer.clone(),
+                        window,
+                        cx,
+                    )
+                });
+                pane.update(cx, |pane, cx| {
+                    pane.start_update(source_buffer, base_buffer, diff_buffer, cx);
+                });
+                workspace.add_item_to_center(Box::new(pane.clone()), window, cx);
+                Ok(pane)
+            })?
+        })
+    }
+
+    fn new(
+        change: ChangeRecord,
+        project: Entity<Project>,
+        project_path: ProjectPath,
+        workspace: WeakEntity<Workspace>,
+        runtime: GpuiRuntimeClient,
+        workspace_root: String,
+        source_buffer: Entity<Buffer>,
+        diff_buffer: Entity<BufferDiff>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        let multibuffer = cx.new(|cx| {
+            let mut multibuffer = MultiBuffer::new(Capability::ReadWrite);
+            let snapshot = source_buffer.read(cx).snapshot();
+            multibuffer.set_excerpts_for_buffer(
+                source_buffer.clone(),
+                [Point::new(0, 0)..snapshot.max_point()],
+                0,
+                cx,
+            );
+            multibuffer.add_diff(diff_buffer.clone(), cx);
+            multibuffer
+        });
+        let editor = cx.new(|cx| {
+            let workspace_entity = workspace.upgrade().expect("workspace must exist");
+            let editor = SplittableEditor::new(
+                EditorSettings::get_global(cx).diff_view_style,
+                multibuffer.clone(),
+                project.clone(),
+                workspace_entity,
+                window,
+                cx,
+            );
+            editor
+                .set_diff_hunk_renderer(Some(Arc::new(editor::HiddenUnstagedDiffHunkRenderer)), cx);
+            editor
+        });
+        Self {
+            multibuffer,
+            editor,
+            project_path,
+            workspace,
+            runtime,
+            workspace_root,
+            change,
+            review_state: "Pending".to_owned(),
+            focus_handle,
+            _update_task: Task::ready(Ok(())),
+            _review_task: Task::ready(()),
+        }
+    }
+
+    fn start_update(
+        &mut self,
+        source_buffer: Entity<Buffer>,
+        base_buffer: Entity<Buffer>,
+        diff_buffer: Entity<BufferDiff>,
+        cx: &mut Context<Self>,
+    ) {
+        let weak_pane = cx.entity().downgrade();
+        self._update_task = cx.spawn(async move |_, cx| {
+            let source_snapshot = source_buffer.read_with(cx, |buffer, _| buffer.snapshot());
+            let base_snapshot = base_buffer.read_with(cx, |buffer, _| buffer.snapshot());
+            let base_text = Arc::<str>::from(base_snapshot.text());
+            let update = diff_buffer
+                .update(cx, |diff, cx| {
+                    diff.update_diff(
+                        source_snapshot.text.clone(),
+                        &base_snapshot,
+                        Some(base_text),
+                        cx,
+                    )
+                })
+                .await;
+            diff_buffer.update(cx, |diff, cx| diff.set_snapshot(update, cx));
+            weak_pane
+                .update(cx, |pane, cx| {
+                    pane.review_state = format!(
+                        "Pending · {} hunk(s)",
+                        pane.editor
+                            .read(cx)
+                            .rhs_editor()
+                            .read(cx)
+                            .diff_hunks_in_ranges(
+                                &[editor::Anchor::Min..editor::Anchor::Max],
+                                &pane.multibuffer.read(cx).read(cx),
+                            )
+                            .count()
+                    );
+                    cx.notify();
+                })
+                .map_err(|_| anyhow!("Orbit diff pane was closed"))
+        });
+    }
+
+    fn open_file(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let project_path = self.project_path.clone();
+        let workspace = self.workspace.clone();
+        workspace
+            .update(cx, |workspace, cx| {
+                let _ = workspace.open_path(project_path, None, true, window, cx);
+            })
+            .ok();
+    }
+
+    fn submit_review(&mut self, decision: ReviewDisposition, cx: &mut Context<Self>) {
+        if self.change.disposition != ReviewDisposition::Pending {
+            self.review_state = "Conflict · review already resolved".to_owned();
+            cx.notify();
+            return;
+        }
+        let kind = if decision == ReviewDisposition::Accepted {
+            ToolKind::Write
+        } else if let Some(kind) = review_tool_kind(&self.change) {
+            kind
+        } else {
+            self.review_state = "Unavailable · insufficient reversal evidence".to_owned();
+            cx.notify();
+            return;
+        };
+        let action_id = match ActionId::new(format!(
+            "orbit-review-{}-{}",
+            self.change.id,
+            review_label(decision)
+        )) {
+            Ok(action_id) => action_id,
+            Err(error) => {
+                self.review_state = format!("Unavailable · invalid review identity: {error}");
+                cx.notify();
+                return;
+            }
+        };
+        let request = match ToolRequest::new(
+            self.change.task_id,
+            self.change.attempt_id,
+            action_id,
+            self.workspace_root.clone(),
+            kind,
+            self.change.path.clone(),
+        ) {
+            Ok(request) => request,
+            Err(error) => {
+                self.review_state = format!("Unavailable · review scope rejected: {error}");
+                cx.notify();
+                return;
+            }
+        };
+        let command = if decision == ReviewDisposition::Rejected {
+            RuntimeCommand::ReviewChange {
+                change_id: self.change.id,
+                decision,
+                request,
+                approval_id: None,
+                now_ms: orbit_now_ms(),
+            }
+        } else if decision == ReviewDisposition::Accepted {
+            RuntimeCommand::ReviewChange {
+                change_id: self.change.id,
+                decision,
+                request,
+                approval_id: None,
+                now_ms: orbit_now_ms(),
+            }
+        } else {
+            RuntimeCommand::UndoChange {
+                change_id: self.change.id,
+                request,
+                approval_id: None,
+                now_ms: orbit_now_ms(),
+            }
+        };
+        let client = self.runtime.clone();
+        let weak_pane = cx.entity().downgrade();
+        let requested_decision = decision;
+        self.review_state = format!("{} requested", review_label(decision));
+        self._review_task = cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_spawn(async move { client.execute(command) })
+                .await;
+            weak_pane
+                .update(cx, |pane, cx| {
+                    pane.review_state = review_result_label(&result);
+                    if let Ok(RuntimeCommandResult::ChangeReviewed { change, .. }) = &result {
+                        pane.change = change.clone();
+                    } else if requested_decision == ReviewDisposition::Pending
+                        && matches!(
+                            &result,
+                            Ok(RuntimeCommandResult::ToolExecuted {
+                                result: orbit_agent::ToolResult {
+                                    outcome: orbit_agent::ToolOutcome::Success,
+                                    ..
+                                },
+                                ..
+                            })
+                        )
+                    {
+                        pane.change.disposition = ReviewDisposition::Rejected;
+                    }
+                    cx.notify();
+                })
+                .ok();
+        });
+    }
+}
+
+fn orbit_base_text(change: &ChangeRecord) -> Option<String> {
+    match change.kind {
+        ChangeKind::Added => Some(String::new()),
+        ChangeKind::Modified | ChangeKind::Deleted | ChangeKind::Renamed => {
+            change.original_content.clone()
+        }
+    }
+}
+
+fn review_tool_kind(change: &ChangeRecord) -> Option<ToolKind> {
+    match change.kind {
+        ChangeKind::Added => change.resulting_revision.as_ref().map(|_| ToolKind::Delete),
+        ChangeKind::Modified => change
+            .original_content
+            .as_ref()
+            .zip(change.resulting_revision.as_ref())
+            .map(|_| ToolKind::Write),
+        ChangeKind::Deleted => change.original_content.as_ref().map(|_| ToolKind::Write),
+        ChangeKind::Renamed => change
+            .secondary_path
+            .as_ref()
+            .zip(change.resulting_revision.as_ref())
+            .map(|_| ToolKind::Write),
+    }
+}
+
+fn review_label(disposition: ReviewDisposition) -> &'static str {
+    match disposition {
+        ReviewDisposition::Accepted => "Accept",
+        ReviewDisposition::Rejected => "Reject",
+        ReviewDisposition::Pending => "Undo",
+        ReviewDisposition::Conflict => "Conflict",
+    }
+}
+
+fn review_result_label(
+    result: &Result<RuntimeCommandResult, orbit_agent::RuntimeWorkerError>,
+) -> String {
+    match result {
+        Ok(RuntimeCommandResult::ChangeReviewed { change, result }) => {
+            format!("{:?} · {}", change.disposition, result.message)
+        }
+        Ok(RuntimeCommandResult::ToolExecuted { result, .. }) => {
+            format!("{:?} · {}", result.outcome, result.message)
+        }
+        Ok(other) => format!("Review returned {:?}", other),
+        Err(error) => format!("Review failed · {error}"),
+    }
+}
+
+fn orbit_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as u64)
+}
+
+impl EventEmitter<EditorEvent> for OrbitDiffPane {}
+
+impl Focusable for OrbitDiffPane {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
+    }
+}
+
+impl Item for OrbitDiffPane {
+    type Event = EditorEvent;
+
+    fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
+        Some(Icon::new(IconName::Diff).color(Color::Muted))
+    }
+
+    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
+        format!("Review: {}", self.change.path).into()
+    }
+
+    fn tab_tooltip_text(&self, _cx: &App) -> Option<SharedString> {
+        Some(self.change.path.clone().into())
+    }
+
+    fn to_item_events(event: &EditorEvent, f: &mut dyn FnMut(ItemEvent)) {
+        Editor::to_item_events(event, f)
+    }
+
+    fn deactivated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |editor, cx| editor.deactivated(window, cx));
+    }
+
+    fn navigate(
+        &mut self,
+        data: Arc<dyn Any + Send>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.editor
+            .update(cx, |editor, cx| editor.navigate(data, window, cx))
+    }
+
+    fn as_searchable(
+        &self,
+        _item: &Entity<Self>,
+        _cx: &App,
+    ) -> Option<Box<dyn SearchableItemHandle>> {
+        Some(Box::new(self.editor.clone()))
+    }
+
+    fn for_each_project_item(
+        &self,
+        cx: &App,
+        f: &mut dyn FnMut(gpui::EntityId, &dyn project::ProjectItem),
+    ) {
+        self.editor.read(cx).for_each_project_item(cx, f);
+    }
+
+    fn active_project_path(&self, cx: &App) -> Option<ProjectPath> {
+        self.editor.read(cx).active_project_path(cx)
+    }
+
+    fn set_nav_history(
+        &mut self,
+        nav_history: ItemNavHistory,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |editor, cx| {
+            editor
+                .rhs_editor()
+                .update(cx, |editor, _| editor.set_nav_history(Some(nav_history)));
+        });
+    }
+
+    fn can_split(&self) -> bool {
+        true
+    }
+
+    fn act_as_type<'a>(
+        &'a self,
+        type_id: TypeId,
+        self_handle: &'a Entity<Self>,
+        cx: &'a App,
+    ) -> Option<gpui::AnyEntity> {
+        if type_id == TypeId::of::<Self>() {
+            Some(self_handle.clone().into())
+        } else {
+            self.editor.act_as_type(type_id, cx)
+        }
+    }
+
+    fn added_to_workspace(
+        &mut self,
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |editor, cx| {
+            editor.added_to_workspace(workspace, window, cx)
+        });
+    }
+
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.multibuffer.read(cx).is_dirty(cx)
+    }
+
+    fn has_conflict(&self, cx: &App) -> bool {
+        self.multibuffer.read(cx).has_conflict(cx)
+    }
+
+    fn can_save(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn save(
+        &mut self,
+        _options: SaveOptions,
+        _project: Entity<Project>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("Orbit review diff is read-only")))
+    }
+}
+
+impl Render for OrbitDiffPane {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus_handle = self.focus_handle.clone();
+        let change_id = self.change.id;
+        let can_reverse = review_tool_kind(&self.change).is_some();
+        let editor = self.editor.clone();
+        let previous = cx.listener(|this, _, window, cx| {
+            this.editor
+                .read(cx)
+                .rhs_editor()
+                .focus_handle(cx)
+                .focus(window, cx);
+            window.dispatch_action(GoToPreviousHunk.boxed_clone(), cx);
+        });
+        let next = cx.listener(|this, _, window, cx| {
+            this.editor
+                .read(cx)
+                .rhs_editor()
+                .focus_handle(cx)
+                .focus(window, cx);
+            window.dispatch_action(GoToHunk.boxed_clone(), cx);
+        });
+        let open_file = cx.listener(|this, _, window, cx| this.open_file(window, cx));
+        let accept =
+            cx.listener(|this, _, _, cx| this.submit_review(ReviewDisposition::Accepted, cx));
+        let reject =
+            cx.listener(|this, _, _, cx| this.submit_review(ReviewDisposition::Rejected, cx));
+        let undo = cx.listener(|this, _, _, cx| this.submit_review(ReviewDisposition::Pending, cx));
+        v_flex()
+            .size_full()
+            .track_focus(&focus_handle)
+            .child(
+                h_flex()
+                    .h_9()
+                    .gap_1()
+                    .px_2()
+                    .border_b_1()
+                    .border_color(cx.theme().colors().border_variant)
+                    .child(Label::new(format!("Orbit Review · change {change_id}")))
+                    .child(Label::new(self.review_state.clone()).color(Color::Muted))
+                    .child(
+                        Button::new("orbit-review-open", "Open file")
+                            .debug_selector(|| "orbit-review-open".into())
+                            .on_click(open_file),
+                    )
+                    .child(
+                        Button::new("orbit-review-prev", "Previous hunk")
+                            .debug_selector(|| "orbit-review-prev".into())
+                            .on_click(previous),
+                    )
+                    .child(
+                        Button::new("orbit-review-next", "Next hunk")
+                            .debug_selector(|| "orbit-review-next".into())
+                            .on_click(next),
+                    )
+                    .child(
+                        Button::new("orbit-review-accept", "Accept")
+                            .debug_selector(|| "orbit-review-accept".into())
+                            .disabled(self.change.disposition != ReviewDisposition::Pending)
+                            .on_click(accept),
+                    )
+                    .child(
+                        Button::new("orbit-review-reject", "Reject")
+                            .debug_selector(|| "orbit-review-reject".into())
+                            .disabled(
+                                !can_reverse
+                                    || self.change.disposition != ReviewDisposition::Pending,
+                            )
+                            .on_click(reject),
+                    )
+                    .child(
+                        Button::new("orbit-review-undo", "Undo")
+                            .debug_selector(|| "orbit-review-undo".into())
+                            .disabled(
+                                !can_reverse
+                                    || self.change.disposition != ReviewDisposition::Pending,
+                            )
+                            .on_click(undo),
+                    ),
+            )
+            .child(editor)
+    }
+}
 
 pub struct AgentDiffPane {
     multibuffer: Entity<MultiBuffer>,
@@ -1879,13 +2439,474 @@ mod tests {
     use acp_thread::AgentConnection as _;
     use agent_settings::AgentSettings;
     use editor::EditorSettings;
-    use gpui::{TestAppContext, UpdateGlobal, VisualTestContext};
+    use gpui::{Modifiers, TestAppContext, UpdateGlobal, VisualTestContext};
+    use orbit_agent::{
+        AgentMode, AgentRuntimeWorker, NativeBufferCoordinator, RuntimeCommand,
+        RuntimeCommandResult, RuntimeWorkerConfig, ToolKind, ToolOperation, ToolOutcome,
+        ToolPermission, ToolRegistry, ToolRequest, ToolResult, WorkspaceBoundary, content_revision,
+    };
+    use orbit_tasks::{ExecutionAttemptId, TaskId};
     use project::{FakeFs, Project};
     use serde_json::json;
     use settings::{DiffViewStyle, SettingsStore};
-    use std::{path::Path, rc::Rc};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        rc::Rc,
+        sync::Arc,
+    };
+    use tempfile::TempDir;
     use util::path;
     use workspace::{MultiWorkspace, PathList};
+
+    struct NativeReviewFixture {
+        profile_dir: TempDir,
+        workspace_dir: TempDir,
+    }
+
+    impl NativeReviewFixture {
+        fn new() -> Result<Self> {
+            let profile_dir = tempfile::tempdir()?;
+            let workspace_dir = tempfile::tempdir()?;
+            fs::write(
+                profile_dir.path().join(".orbit-disposable-profile"),
+                "native-review-fixture",
+            )?;
+            fs::write(
+                workspace_dir.path().join(".orbit-disposable-workspace"),
+                "native-review-fixture",
+            )?;
+            Ok(Self {
+                profile_dir,
+                workspace_dir,
+            })
+        }
+
+        fn validate(&self) -> Result<()> {
+            if !self
+                .profile_dir
+                .path()
+                .join(".orbit-disposable-profile")
+                .is_file()
+                || !self
+                    .workspace_dir
+                    .path()
+                    .join(".orbit-disposable-workspace")
+                    .is_file()
+            {
+                return Err(anyhow!("native review fixture requires disposable markers"));
+            }
+            Ok(())
+        }
+
+        fn store_path(&self) -> PathBuf {
+            self.profile_dir.path().join("orbit.sqlite")
+        }
+
+        fn workspace_path(&self) -> PathBuf {
+            self.workspace_dir.path().to_path_buf()
+        }
+    }
+
+    struct DeterministicAgentMutationFixture {
+        client: GpuiRuntimeClient,
+        workspace: String,
+        task_id: TaskId,
+        attempt_id: ExecutionAttemptId,
+        next_action: usize,
+    }
+
+    struct DeterministicNativeBufferCoordinator {
+        registry: ToolRegistry,
+    }
+
+    impl NativeBufferCoordinator for DeterministicNativeBufferCoordinator {
+        fn execute(&self, operation: ToolOperation) -> ToolResult {
+            self.registry.execute(operation)
+        }
+    }
+
+    impl DeterministicAgentMutationFixture {
+        async fn start(
+            client: GpuiRuntimeClient,
+            workspace: String,
+            cx: &VisualTestContext,
+        ) -> Result<Self> {
+            let client_for_session = client.clone();
+            let session = match cx
+                .background_spawn(async move {
+                    client_for_session.execute(RuntimeCommand::CreateSession {
+                        mode: AgentMode::Agent,
+                    })
+                })
+                .await?
+            {
+                RuntimeCommandResult::SessionCreated { session_id } => session_id,
+                other => return Err(anyhow!("fixture session creation failed: {other:?}")),
+            };
+            let prompt_client = client.clone();
+            let prompt = cx
+                .background_spawn(async move {
+                    prompt_client.execute(RuntimeCommand::SubmitPrompt {
+                        session_id: Some(session),
+                        prompt: "deterministic native review fixture".to_owned(),
+                        now_ms: 1,
+                    })
+                })
+                .await?;
+            let task_id = match prompt {
+                RuntimeCommandResult::PromptAccepted {
+                    task_id: Some(task_id),
+                    ..
+                } => task_id,
+                other => return Err(anyhow!("fixture prompt did not create a task: {other:?}")),
+            };
+            let grant_workspace = workspace.clone();
+            let grant_client = client.clone();
+            cx.background_spawn(async move {
+                grant_client.execute(RuntimeCommand::GrantPermission {
+                    permission: ToolPermission {
+                        workspace: grant_workspace,
+                        task_id,
+                        kinds: std::collections::BTreeSet::from([
+                            ToolKind::Write,
+                            ToolKind::Delete,
+                        ]),
+                        approval_required: std::collections::BTreeSet::new(),
+                    },
+                })
+            })
+            .await?;
+            Ok(Self {
+                client,
+                workspace,
+                task_id,
+                attempt_id: ExecutionAttemptId {
+                    task_id,
+                    sequence: 1,
+                },
+                next_action: 0,
+            })
+        }
+
+        fn command(&mut self, operation: ToolOperation) -> RuntimeCommand {
+            let action_id = ActionId::new(format!("native-review-fixture-{}", self.next_action))
+                .expect("fixture action identity");
+            self.next_action += 1;
+            let request = ToolRequest::new(
+                self.task_id,
+                self.attempt_id,
+                action_id,
+                self.workspace.clone(),
+                operation.kind(),
+                operation.target(),
+            )
+            .expect("fixture request scope");
+            RuntimeCommand::ExecuteTool {
+                request,
+                approval_id: None,
+                operation,
+                now_ms: 2 + self.next_action as u64,
+            }
+        }
+
+        async fn execute(
+            &self,
+            command: RuntimeCommand,
+            cx: &VisualTestContext,
+        ) -> Result<RuntimeCommandResult> {
+            let client = self.client.clone();
+            let task = cx.background_spawn(async move { client.execute(command) });
+            Ok(task.await?)
+        }
+    }
+
+    #[gpui::test]
+    async fn test_native_review_uses_deterministic_agent_worker_fixture(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            prompt_store::init(cx);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            language_model::init(cx);
+            workspace::register_project_item::<Editor>(cx);
+        });
+
+        let fixture = NativeReviewFixture::new().unwrap();
+        fixture.validate().unwrap();
+        let workspace_root = fixture.workspace_path();
+        let original = "one\nkeep\nthree\nfour\nfive\n";
+        let changed = "ONE\nkeep\nTHREE\nfour\nFIVE\n";
+        let second_original = "second\n";
+        let second_changed = "SECOND\n";
+        fs::write(workspace_root.join("fixture.txt"), original).unwrap();
+        fs::write(workspace_root.join("second.txt"), second_original).unwrap();
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            workspace_root.clone(),
+            json!({
+                "fixture.txt": original,
+                "second.txt": second_original,
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [workspace_root.as_path()], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+
+        let mut worker = AgentRuntimeWorker::start_default_with_store_path(
+            fixture.store_path(),
+            RuntimeWorkerConfig::default(),
+        )
+        .unwrap();
+        let coordinator = Arc::new(DeterministicNativeBufferCoordinator {
+            registry: ToolRegistry::new(WorkspaceBoundary::new(&workspace_root).unwrap()),
+        });
+        worker
+            .configure_native_buffer_coordinator(coordinator)
+            .unwrap();
+        let client = worker.gpui_client();
+        let boundary = WorkspaceBoundary::new(&workspace_root).unwrap();
+        let workspace_scope = boundary.root().display().to_string();
+        client
+            .execute(RuntimeCommand::ConfigureToolWorkspace { boundary })
+            .unwrap();
+        let mut mutation =
+            DeterministicAgentMutationFixture::start(client.clone(), workspace_scope.clone(), cx)
+                .await
+                .unwrap();
+
+        let created_path = workspace_root.join("created.txt");
+        let create_command = mutation.command(ToolOperation::CreateFile {
+            path: created_path.clone(),
+            contents: "created\n".to_owned(),
+        });
+        let create = mutation.execute(create_command, cx).await.unwrap();
+        assert!(
+            matches!(
+                create,
+                RuntimeCommandResult::ToolExecuted {
+                    result: ToolResult {
+                        outcome: ToolOutcome::Success,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "create fixture result: {create:?}"
+        );
+
+        let edit_command = mutation.command(ToolOperation::EditFile {
+            path: workspace_root.join("fixture.txt"),
+            expected_sha256: content_revision(original),
+            replacement: changed.to_owned(),
+        });
+        let edit = mutation.execute(edit_command, cx).await.unwrap();
+        assert!(matches!(
+            edit,
+            RuntimeCommandResult::ToolExecuted {
+                result: ToolResult {
+                    outcome: ToolOutcome::Success,
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let second_edit_command = mutation.command(ToolOperation::EditFile {
+            path: workspace_root.join("second.txt"),
+            expected_sha256: content_revision(second_original),
+            replacement: second_changed.to_owned(),
+        });
+        let second_edit = mutation.execute(second_edit_command, cx).await.unwrap();
+        assert!(matches!(
+            second_edit,
+            RuntimeCommandResult::ToolExecuted {
+                result: ToolResult {
+                    outcome: ToolOutcome::Success,
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected fixture change result: {other:?}"),
+        };
+        fs.insert_tree(
+            workspace_root.clone(),
+            json!({
+                "fixture.txt": changed,
+                "second.txt": second_changed,
+                "created.txt": "created\n",
+            }),
+        )
+        .await;
+        assert_eq!(changes.len(), 3);
+        let modified = changes
+            .iter()
+            .find(|change| change.path.ends_with("fixture.txt"))
+            .cloned()
+            .unwrap();
+        assert_eq!(modified.original_content.as_deref(), Some(original));
+        let changed_revision = content_revision(changed);
+        assert_eq!(
+            modified.resulting_revision.as_deref(),
+            Some(changed_revision.as_str())
+        );
+
+        let workspace_handle = workspace.clone();
+        let modified_pane = workspace
+            .update_in(cx, |_workspace, window, cx| {
+                OrbitDiffPane::deploy(
+                    modified.clone(),
+                    project.clone(),
+                    workspace_handle.downgrade(),
+                    client.clone(),
+                    workspace_scope.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            modified_pane.read_with(cx, |pane, cx| {
+                pane.editor
+                    .read_with(cx, |editor, cx| editor.rhs_editor().read(cx).text(cx))
+            }),
+            changed
+        );
+        assert!(review_tool_kind(&modified).is_some());
+        let next = cx
+            .debug_bounds("orbit-review-next")
+            .expect("next hunk control");
+        cx.simulate_click(next.center(), Modifiers::default());
+        let previous = cx
+            .debug_bounds("orbit-review-prev")
+            .expect("previous hunk control");
+        cx.simulate_click(previous.center(), Modifiers::default());
+        let reject = cx
+            .debug_bounds("orbit-review-reject")
+            .expect("reject control");
+        let _ = reject;
+        modified_pane.update(cx, |pane, cx| {
+            pane.submit_review(ReviewDisposition::Rejected, cx)
+        });
+        assert!(modified_pane.read_with(cx, |pane, _| pane.review_state.contains("requested")));
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        let reviewed_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected reviewed change result: {other:?}"),
+        };
+        let review_state = modified_pane.read_with(cx, |pane, _| pane.review_state.clone());
+        assert_eq!(
+            reviewed_changes
+                .iter()
+                .find(|change| change.id == modified.id)
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Rejected),
+            "review state: {review_state}"
+        );
+
+        let created = changes
+            .iter()
+            .find(|change| change.path.ends_with("created.txt"))
+            .cloned()
+            .unwrap();
+        let workspace_handle = workspace.clone();
+        let created_pane = workspace
+            .update_in(cx, |_workspace, window, cx| {
+                OrbitDiffPane::deploy(
+                    created,
+                    project.clone(),
+                    workspace_handle.downgrade(),
+                    client.clone(),
+                    workspace_scope.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            created_pane.read_with(cx, |pane, cx| {
+                pane.editor
+                    .read_with(cx, |editor, cx| editor.rhs_editor().read(cx).text(cx))
+            }),
+            "created\n"
+        );
+        let accept = cx
+            .debug_bounds("orbit-review-accept")
+            .expect("accept control");
+        let _ = accept;
+        created_pane.update(cx, |pane, cx| {
+            pane.submit_review(ReviewDisposition::Accepted, cx)
+        });
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        let accepted_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected accepted change result: {other:?}"),
+        };
+        assert_eq!(
+            accepted_changes
+                .iter()
+                .find(|change| change.path.ends_with("created.txt"))
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Accepted)
+        );
+        created_pane.update(cx, |pane, cx| {
+            pane.submit_review(ReviewDisposition::Accepted, cx)
+        });
+        cx.run_until_parked();
+        let duplicate_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected duplicate change result: {other:?}"),
+        };
+        assert_eq!(
+            duplicate_changes
+                .iter()
+                .find(|change| change.path.ends_with("created.txt"))
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Accepted)
+        );
+
+        worker.shutdown().unwrap();
+        let mut restarted = AgentRuntimeWorker::start_default_with_store_path(
+            fixture.store_path(),
+            RuntimeWorkerConfig::default(),
+        )
+        .unwrap();
+        let restored = match restarted
+            .gpui_client()
+            .execute(RuntimeCommand::InspectChanges)
+            .unwrap()
+        {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected restored change result: {other:?}"),
+        };
+        assert!(restored.iter().any(|change| {
+            change.path.ends_with("created.txt")
+                && change.disposition == ReviewDisposition::Accepted
+        }));
+        assert!(restored.iter().any(|change| {
+            change.path.ends_with("fixture.txt")
+                && change.disposition == ReviewDisposition::Rejected
+        }));
+        restarted.shutdown().unwrap();
+    }
 
     #[gpui::test]
     async fn test_multibuffer_agent_diff(cx: &mut TestAppContext) {

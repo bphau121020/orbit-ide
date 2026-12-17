@@ -416,3 +416,43 @@
 - Đã sửa D04/P2: ADS/device-name Windows và boundary error classification; regression path fixture PASS.
 - Verification mới: pinned Rust 1.100.0 MSVC, `cargo test --offline --locked -j 1 -p orbit_core -p orbit_models -p orbit_tasks -p orbit_agent -p orbit_store`: **135 passed, 0 failed, 0 ignored**; Clippy toàn bộ 5 crate `-D warnings`, fmt, `cargo check --bin orbit`, `git diff --check` PASS. Cargo.lock SHA-256 không đổi: `9b6a265521ca68d93c46ab5b05ea907129fd44df7ca78c8616939f6cd6c4ebeb`.
 - Còn mở: durable journal/checkpoint/quota/review restore và process crash harness, native dirty-buffer bridge, Git/LSP/MCP fixtures, full review UI, GPUI event consumer, CLI shared-runtime lifecycle, agent_ui environment failures (165/615 historical), native GUI/live provider/release acceptance.
+# ORBIT-PRE-RELEASE-002 - 2026-12-16
+
+- Classification: `MVP_PARTIAL`. Native development integration advanced without release compilation, packaging, signing, Windows configuration change, commit or push.
+- Implemented: native `InspectDiagnostics` now uses the existing Zed/GPUI project diagnostics collector through the production buffer bridge and returns bounded diagnostic text; GPUI and CLI runtime clients expose non-blocking event draining; CLI prompt paths consume and print actual runtime events.
+- Verification: `orbit_agent` lib **60 passed, 0 failed**; pinned offline check for `orbit_agent`, `orbit_cli`, `agent_ui`, fmt `--check`, and Clippy `-D warnings` for all three PASS. CLI `--help`, isolated `status`, and isolated `ask` PASS; `ask` observed `SessionUpdated` and `TurnUpdated`. `git diff --check` PASS.
+- Integrity: `native/Cargo.lock` unchanged, SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; only the three scoped source files are modified. One malformed environment probe used the default CLI profile once; no deletion or credential/remote operation occurred, and verification was repeated with a disposable profile.
+- Remaining debt: native diff artifact/hunk navigation/review actions and continuous GPUI event subscription are not verified; live provider/MCP transport, full CLI matrix, performance measurements and the bounded `agent_ui` completion hang remain open. Existing 169-test baseline is reused, not rerun. Release readiness remains `MVP_PARTIAL`.
+
+# ORBIT-PRE-RELEASE-003 - 2026-12-16
+
+# ORBIT-CORE-ACCEPTANCE-001 - 2026-12-16
+
+# NATIVE-REVIEW-CLOSURE-001 - 2026-12-16
+
+## NATIVE-REVIEW-CLOSURE-001 RESUME - 2026-12-17
+
+- Classification remains `NATIVE_REVIEW_PARTIAL`: a disposable test-only fixture now runs the actual `AgentRuntimeWorker` and creates/edits multiple files, including separated hunks, through the typed mutation boundary.
+- `OrbitDiffPane` is exercised with the real project buffer and durable `ChangeRecord`s; review controls have deterministic debug selectors. Accept/Reject and restart restoration are verified through the pane's production `submit_review` path. GPUI `simulate_click` did not dispatch to these Button handlers, so native mouse-click acceptance is not claimed.
+- Verification: native fixture `1/1`; consolidated Orbit regression `169/169`; targeted `cargo check`, fmt, Clippy `-D warnings`, and `git diff --check` PASS. `native/Cargo.lock` SHA-256 remains `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+- Remaining debt: actual running-executable review clicks, dirty-buffer/user-edit conflict, rename/delete native presentation, and full `agent_ui` regression remain unverified. No release build, launch, provider/MCP call, or OS-level sandbox claim was added.
+
+- **Classification:** `NATIVE_REVIEW_PARTIAL`. Root cause of the previous gap was confirmed: `orbit_management` exposed only `ChangeRecord` metadata, while the existing `AgentDiffPane` was hard-wired to `AcpThread::action_log`; Orbit records were never connected to `BufferDiff`/`SplittableEditor`.
+- Implemented Orbit native diff pane using existing `BufferDiff`, `MultiBuffer`, `SplittableEditor`, read-only original buffer and actual project buffer; added file open, previous/next hunk, Accept, Reject, Undo, evidence-unavailable and conflict/outcome states. AgentPanel now opens the Orbit durable store at `paths::database_dir()/orbit.sqlite`.
+- Verification: consolidated pinned offline regression **169/169**, focused `agent_ui::orbit_management` **5/5**, affected check, fmt, Clippy `-D warnings` and diff-check PASS. Debug build exit 0 in 2m33s; artifact `native/target/debug/orbit.exe`, 484,425,216 bytes, SHA-256 `86e39a893a38e056960c21170c2c253f9a5cd1f07d952bd49bd1a8f5a67ce585`, PE `Orbit Dev` 1.31.0.
+- Native smoke: rebuilt Orbit opened the disposable workspace in Restricted Mode and closed without a remaining process. No deterministic Agent `ChangeRecord` fixture was available inside the native worker, so actual diff/review button clicks, conflict fixture and restart disposition were not claimed PASS; one startup screenshot was captured, no review screenshot.
+- Acceptance matrix: scenarios 11/12 are backend-verified by regression; 1-10, 13-15 have implementation/backend evidence but remain native-unverified because the production UI consumer was not exercised with a real Agent mutation fixture. Next action: owner-assisted native fixture exercising one create/modify record through Review, then click/restart verification.
+
+- **Classification:** `CORE_WORKFLOW_PARTIAL`. Scoped diagnostics integration is implemented and verified; the complete native core workflow is not yet accepted.
+- `InspectDiagnostics` now returns typed records preserving path, start/end range, severity, message and source through the existing native project buffer service. The existing formatted diagnostics path remains unchanged.
+- Verification after the change: `orbit_agent` 125 targeted tests passed; `agent_ui::orbit_management` 5/5 passed; offline locked `cargo check`, fmt, Clippy `-D warnings` and `git diff --check` passed. Existing 169-test Orbit baseline remains prior evidence, not re-counted as a new run.
+- Remaining acceptance blockers: Orbit `ChangeRecord` is not connected to the native `buffer_diff`/editor hunk viewer; unified/side-by-side navigation, Accept/Reject/Undo controls, conflict UX and review-action persistence across native restart remain unverified. Full conversation/command/CLI lifecycle and post-change native E2E remain incomplete.
+- No release build, packaging, provider/MCP network call, executable launch, Windows configuration change, commit or push was performed in this task.
+
+- **Classification:** `MVP_PARTIAL`. Completed feasible runtime/profile/identity workstreams without release compilation, packaging, signing, commit or push.
+- **Continuous runtime:** AgentPanel now owns one background GPUI event subscription using the existing bounded `wait_for_events` Condvar path, refreshes the shared Orbit management read model through `WeakEntity`, and stops when the view is destroyed. Focused management tests pass 5/5.
+- **Identity/profile:** Windows resource metadata now reports `Orbit Dev` while preserving `Copyright 2022 - 2025 Zed Industries, Inc.`. Verification mode requires `ORBIT_REQUIRE_DISPOSABLE_PROFILE=1`, `ORBIT_PROFILE_MODE=disposable` and an explicit non-default absolute `ORBIT_PROFILE`; missing configuration failed closed and disposable status succeeded.
+- **Native acceptance:** final development build `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit` PASS in 2m37s. Artifact `native/target/debug/orbit.exe`, 483,960,320 bytes, SHA-256 `52c1891b0833092ad726d018b8dd54155b969633a7cd6ac7452556eb7a5a84c7`; PE metadata `Orbit Dev`, version `1.31.0+dev.068d96f532ad6600db1e67b49bba1e4a8681474d`. Disposable launch created `Orbit-Editor-Stable`, window responsive, graceful close PASS.
+- **Verification/performance:** consolidated pinned offline regression **169 passed, 0 failed**; focused `agent_ui::orbit_management` 5/5; fmt/check/Clippy/diff PASS. Correct CLI artifact measurements: help 55.42 ms, status 184.29 ms, ask 125.81 ms. Cargo.lock unchanged at `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+- **Remaining debt:** native diff/review workflow, structured diagnostics/navigation, full CLI command/approval/streaming/recovery lifecycle, live provider/MCP transport, actual MCP durable execution, and full `agent_ui` regression remain open. Known context-completion hang remains UNKNOWN after bounded source inspection; no timeout/skip workaround was added. Release readiness remains `MVP_PARTIAL`.
+

@@ -375,3 +375,35 @@
 - Verification: consolidated Orbit scope **135 passed, 0 failed, 0 ignored**; fmt, Clippy 5 crates, `zed --bin orbit` check và `git diff --check` PASS. Không release build, launch, live inference, commit/push hoặc sửa Windows.
 - Milestones SKILLS/MCP, full CLI shared-runtime, native review UI, E2E process recovery, QA, release và final handoff chưa được đánh dấu hoàn thành.
 
+# ORBIT-PRE-RELEASE-002 - 2026-12-16
+
+- Connected native `InspectDiagnostics` requests to the existing Zed/GPUI diagnostics collector through `NativeBufferCoordinator`; no parallel diagnostics engine or fabricated result was added.
+- Added non-blocking `drain_events` to the shared GPUI/CLI runtime clients. Standalone CLI prompt commands now consume the worker event buffer and expose observed session/turn events.
+- Verification: `orbit_agent` **60/60**, offline locked check for `orbit_agent`/`orbit_cli`/`agent_ui`, fmt, Clippy `-D warnings`, isolated CLI help/status/ask, and diff check PASS. Cargo.lock unchanged. Native diff/review, live provider/MCP and full CLI matrix remain open.
+
+# ORBIT-PRE-RELEASE-003 - 2026-12-16
+
+# ORBIT-CORE-ACCEPTANCE-001 - 2026-12-16
+
+# NATIVE-REVIEW-CLOSURE-001 - 2026-12-16
+
+## 2026-12-17 - NATIVE-REVIEW-CLOSURE-001 RESUME
+
+- Added a disposable test-only Agent mutation fixture using the actual runtime worker, typed tool boundary, native project buffers and durable review records; it covers create, multiple-file edits, separated hunks, Accept, Reject, duplicate review protection and restart restoration.
+- Added deterministic debug selectors to Orbit review buttons for GPUI inspection. The fixture verified the production review entity path, but `simulate_click` did not reach Button handlers; click-level native acceptance remains explicitly open.
+- Verification: fixture `1/1`, consolidated Orbit regression `169/169`, offline locked check, fmt, Clippy `-D warnings`, diff-check PASS. No new dependency; Cargo.lock unchanged.
+
+- Connected Orbit `ChangeRecord` review to the existing Zed `BufferDiff`/`MultiBuffer`/`SplittableEditor` path with read-only original evidence and current native project buffers.
+- Added native review controls for open file, previous/next hunk, Accept, Reject and Undo, with explicit unavailable evidence and conflict/outcome states. Reject/Undo continue through runtime revision, permission and durable-intent boundaries.
+- Native AgentPanel now uses the profile-scoped Orbit store. Verification: 169/169 consolidated Orbit tests, 5/5 focused management tests, check/fmt/Clippy/diff-check, debug build and disposable startup/close PASS.
+- Classification remains `NATIVE_REVIEW_PARTIAL`: no real Agent mutation fixture was available for production UI click/restart acceptance.
+
+- Added a typed native diagnostics payload (`path`, range, severity, message and source) behind `InspectDiagnostics`, reusing the existing Zed/GPUI project buffer diagnostics service; no second diagnostics engine or LSP download path was added.
+- Verification: `orbit_agent` targeted suite 125/125, focused `agent_ui::orbit_management` 5/5, offline locked check, fmt, Clippy `-D warnings` and diff-check PASS.
+- Core acceptance remains `CORE_WORKFLOW_PARTIAL`: Orbit-native diff/review hunk UI and action bridge, full lifecycle E2E and complete CLI command/recovery acceptance remain open.
+
+- Added a single event-driven GPUI runtime subscription in `AgentPanel` using the existing bounded worker event buffer; refreshes shared management state and exits safely when the panel is gone.
+- Corrected Windows PE product-facing metadata from Zed to Orbit while retaining upstream copyright/provenance. Added an explicit disposable-profile guard for verification harnesses; normal user default profile behavior remains unchanged.
+- Final development artifact built and launched only as Orbit with a disposable profile. Metadata/hash, startup namespace, responsive window and graceful close verified.
+- Verification: consolidated offline locked regression 169/169, focused management 5/5, fmt/check/Clippy/diff PASS. CLI latency measured from the correct CLI artifact: help 55.42 ms, status 184.29 ms, ask 125.81 ms. No release/package/signing action.
+

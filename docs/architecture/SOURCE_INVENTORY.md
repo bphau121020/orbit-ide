@@ -402,3 +402,33 @@ Generated verification artifacts are limited to the two Rust editor screenshots 
 
 - No new dependency or Cargo manifest change in this review fix pass; existing workspace `sha2`/`smol` edges remain, and Cargo.lock hash is unchanged.
 - Existing Orbit source remains mixed tracked/untracked from the prior reconstruction; no unrelated files were reset, deleted or overwritten.
+# ORBIT-PRE-RELEASE-002 - 2026-12-16
+
+- Scoped source hashes: `native/crates/orbit_agent/src/worker.rs` `5a7f1d16863e9b74ac2a7e7afbde2f3f4ebd55e78f51ba7e563de2cddfc781b7`; `native/crates/orbit_cli/src/main.rs` `1b967174b3deef4ed9fa51d4634c11256aa9b55106d15d90c545cc351febcdf8`; `native/crates/agent_ui/src/agent_panel.rs` `71bb442a09508d228d4ca46ba2362e8bc6c0e528761d14a353f49fdaf1c67b9c`.
+- `native/Cargo.lock` remains SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+- No manifest, dependency, release artifact or upstream source change was introduced. Generated `native/target/.rustc_info.json` was restored after verification and is not part of the checkpoint.
+
+# ORBIT-PRE-RELEASE-003 - 2026-12-16
+
+# ORBIT-CORE-ACCEPTANCE-001 - 2026-12-16
+
+# NATIVE-REVIEW-CLOSURE-001 - 2026-12-16
+
+## NATIVE-REVIEW-CLOSURE-001 RESUME - 2026-12-17
+
+- `native/crates/agent_ui/src/agent_diff.rs` now contains a test-only disposable Agent mutation fixture that drives `AgentRuntimeWorker`, `ToolRegistry`, `OrbitDiffPane` and durable review state without network, credentials or existing profiles.
+- `native/crates/ui/src/components/button/button.rs` exposes the existing GPUI debug-selector capability for labeled Buttons; it is used only by the Orbit review controls' deterministic test selectors.
+- No manifest or lockfile change; `native/Cargo.lock` SHA-256 is `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+
+- `native/crates/agent_ui/src/agent_diff.rs` adds `OrbitDiffPane`, reusing pinned `BufferDiff`, `MultiBuffer`, `SplittableEditor`, `GoToHunk` and `GoToPreviousHunk`; no second diff engine or Git working-tree substitution.
+- `native/crates/agent_ui/src/orbit_management.rs` exposes the native diff entry point and explicit missing-evidence state. `agent_panel.rs` configures `AgentRuntimeWorker` with `paths::database_dir()/orbit.sqlite`; `orbit_agent/src/worker.rs` adds the store-path constructor.
+- Final artifact hash: `native/target/debug/orbit.exe` `86e39a893a38e056960c21170c2c253f9a5cd1f07d952bd49bd1a8f5a67ce585`; Cargo.lock remains `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+
+- `native/crates/orbit_agent/src/tools.rs` now contains `DiagnosticRecord`; `orbit_agent.rs` re-exports it. `native/crates/agent_ui/src/diagnostics.rs` collects typed records from native `BufferSnapshot` diagnostics, and `agent_panel.rs` returns them through `InspectDiagnostics`.
+- No new dependency or manifest change. `native/Cargo.lock` remains SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`.
+- Existing Orbit runtime, worker, CLI, Windows metadata and documentation changes remain uncommitted by instruction; no unrelated source or generated target file is part of this checkpoint.
+
+- Source hashes: `native/crates/agent_ui/src/agent_panel.rs` `df704a555672fec8712843dff5cc0e18615504847b526150e7e74e4facd9169b`; `native/crates/orbit_agent/src/worker.rs` `5a7f1d16863e9b74ac2a7e7afbde2f3f4ebd55e78f51ba7e563de2cddfc781b7`; `native/crates/orbit_cli/src/main.rs` `c55e63c7bbbf6dbf4a77ebb203449e77acc1f73a2f32bc7863edd39d4e52251d`; `native/crates/windows_resources/src/windows_resources.rs` `7442f3ae299909676fb984d8746e9ff4741ad7465a85d839f4a3bd5a8022c01d`.
+- Final debug artifact: `native/target/debug/orbit.exe`, 483,960,320 bytes, SHA-256 `52c1891b0833092ad726d018b8dd54155b969633a7cd6ac7452556eb7a5a84c7`, PE `Orbit Dev`.
+- Cargo.lock remains `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; comparison with historical `9b6a265521ca68d93c46ab5b05ea907129fd44df7ca78c8616939f6cd6c4ebeb` shows the authorized internal Orbit workspace package/dependency edges (`orbit_agent`, `orbit_core`, `orbit_models`, `orbit_store`, `orbit_tasks`, `orbit_cli`) and no external version/checksum change.
+

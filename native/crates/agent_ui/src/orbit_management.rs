@@ -1,11 +1,14 @@
-use gpui::{AnyElement, Context, Window, prelude::*};
-use orbit_agent::{PermissionAudit, PermissionDecision};
+use crate::agent_diff::OrbitDiffPane;
+use gpui::{AnyElement, Context, TaskExt, WeakEntity, Window, prelude::*};
+use orbit_agent::{GpuiRuntimeClient, PermissionAudit, PermissionDecision};
 use orbit_core::LocalFirstPolicy;
 use orbit_models::{
     ModelRecord, ModelRegistry, ObservatorySnapshot, ProviderId, RequestLifecycle, RoutingDecision,
 };
 use orbit_tasks::{QueueReadModel, TaskState};
+use project::Project;
 use ui::prelude::*;
+use workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OrbitManagementPage {
@@ -133,6 +136,10 @@ impl OrbitManagementReadModel {
 pub(crate) struct OrbitManagementPanel {
     page: OrbitManagementPage,
     read_model: OrbitManagementReadModel,
+    review_project: Option<gpui::Entity<Project>>,
+    review_workspace: Option<WeakEntity<Workspace>>,
+    review_runtime: Option<GpuiRuntimeClient>,
+    review_workspace_root: Option<String>,
 }
 
 impl OrbitManagementPanel {
@@ -140,7 +147,24 @@ impl OrbitManagementPanel {
         Self {
             page: OrbitManagementPage::ModelIntelligence,
             read_model: OrbitManagementReadModel::default(),
+            review_project: None,
+            review_workspace: None,
+            review_runtime: None,
+            review_workspace_root: None,
         }
+    }
+
+    pub(crate) fn configure_review(
+        &mut self,
+        project: gpui::Entity<Project>,
+        workspace: WeakEntity<Workspace>,
+        runtime: GpuiRuntimeClient,
+        workspace_root: Option<String>,
+    ) {
+        self.review_project = Some(project);
+        self.review_workspace = Some(workspace);
+        self.review_runtime = Some(runtime);
+        self.review_workspace_root = workspace_root;
     }
 
     pub(crate) fn update_from_runtime(&mut self, runtime: orbit_agent::RuntimeReadModel) {
@@ -483,6 +507,13 @@ impl OrbitManagementPanel {
         let mut content = v_flex().size_full().gap_1().p_3();
         content = content.child(Label::new("Changed files").size(LabelSize::Large));
         for change in &self.read_model.changes {
+            let change_for_open = change.clone();
+            let can_open = self.review_project.is_some()
+                && self.review_workspace.is_some()
+                && self.review_runtime.is_some()
+                && self.review_workspace_root.is_some();
+            let has_diff_evidence = matches!(change.kind, orbit_agent::ChangeKind::Added)
+                || change.original_content.is_some();
             content = content.child(
                 v_flex()
                     .gap_1()
@@ -503,15 +534,50 @@ impl OrbitManagementPanel {
                         .color(Color::Muted),
                     )
                     .child(
-                        Label::new(
-                            "Unified diff: unavailable until native diff artifact is connected",
-                        )
+                        Label::new(if has_diff_evidence {
+                            "Native BufferDiff review is available for this record"
+                        } else {
+                            "Native diff unavailable: original content evidence is missing"
+                        })
                         .size(LabelSize::Small)
                         .color(Color::Muted),
+                    )
+                    .child(
+                        Button::new(("orbit-open-review", change.id), "Open native diff")
+                            .disabled(!can_open || !has_diff_evidence)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_change(change_for_open.clone(), window, cx);
+                            })),
                     ),
             );
         }
         content.into_any_element()
+    }
+
+    fn open_change(
+        &mut self,
+        change: orbit_agent::ChangeRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(project), Some(workspace), Some(runtime), Some(workspace_root)) = (
+            self.review_project.clone(),
+            self.review_workspace.clone(),
+            self.review_runtime.clone(),
+            self.review_workspace_root.clone(),
+        ) else {
+            return;
+        };
+        OrbitDiffPane::deploy(
+            change,
+            project,
+            workspace,
+            runtime,
+            workspace_root,
+            window,
+            cx,
+        )
+        .detach_and_log_err(cx);
     }
 
     fn render_content(&self, cx: &mut Context<Self>) -> AnyElement {

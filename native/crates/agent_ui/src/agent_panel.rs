@@ -92,6 +92,7 @@ use notifications::status_toast::StatusToast;
 use project::{Project, ProjectPath, Worktree};
 use settings::{NotifyWhenAgentWaiting, Settings, SettingsStore, update_settings_file};
 
+use crate::diagnostics::DiagnosticsOptions;
 use crate::orbit_buffer_bridge::{NativeBufferBridge, NativeBufferRequest};
 use search::{BufferSearchBar, buffer_search::Deploy as DeployBufferSearch};
 use terminal::Event as TerminalEvent;
@@ -104,7 +105,7 @@ use ui::{
     ContextMenu, ContextMenuEntry, GradientFade, IconButton, KeyBinding, PopoverMenu,
     PopoverMenuHandle, ProjectEmptyState, Tab, Tooltip, prelude::*, utils::WithRemSize,
 };
-use util::ResultExt as _;
+use util::{ResultExt as _, paths::PathMatcher};
 use workspace::{
     CollaboratorId, DraggedSelection, DraggedTab, MultiWorkspace, PathList, SerializedPathList,
     ToggleWorkspaceSidebar, ToggleZoom, ToolbarItemView, Workspace, WorkspaceId,
@@ -1273,12 +1274,53 @@ pub struct AgentPanel {
     orbit_management: Entity<OrbitManagementPanel>,
     orbit_management_open: bool,
     orbit_runtime: AgentRuntimeWorker,
+    _orbit_event_subscription: Task<()>,
     _native_buffer_sender: Sender<NativeBufferRequest>,
 
     is_active: bool,
 }
 
 impl AgentPanel {
+    fn start_orbit_event_subscription(&mut self, cx: &mut Context<Self>) {
+        let client = self.orbit_runtime.gpui_client();
+        let weak_panel = cx.entity().downgrade();
+        self._orbit_event_subscription = cx.spawn(async move |_, cx| {
+            loop {
+                let event_batch = cx
+                    .background_spawn({
+                        let client = client.clone();
+                        async move { client.events(Duration::from_secs(1)) }
+                    })
+                    .await;
+                let Ok(batch) = event_batch else {
+                    break;
+                };
+                if batch.is_empty() {
+                    continue;
+                }
+                let updated = weak_panel.update(cx, |panel, cx| {
+                    match panel.orbit_runtime.gpui_client().inspect() {
+                        Ok(read_model) => {
+                            panel.orbit_workspace.task_queue = Some(read_model.task_queue.clone());
+                            panel.orbit_workspace.request_lifecycle = read_model.request_lifecycle;
+                            panel.orbit_management.update(cx, |management, cx| {
+                                management.update_from_runtime(read_model);
+                                cx.notify();
+                            });
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            log::warn!("Orbit runtime event refresh failed: {error}");
+                        }
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     fn start_native_buffer_bridge(
         &mut self,
         receiver: Receiver<NativeBufferRequest>,
@@ -1317,6 +1359,36 @@ impl AgentPanel {
     ) -> Task<Result<ToolResult>> {
         let project = self.project.clone();
         cx.spawn(async move |_, cx| {
+            if let ToolOperation::InspectDiagnostics { path } = &operation {
+                let path_style = project.read_with(cx, |project, cx| project.path_style(cx));
+                let relative_path = project
+                    .read_with(cx, |project, cx| {
+                        project
+                            .find_project_path(path, cx)
+                            .map(|project_path| project_path.path.as_unix_str().to_owned())
+                    })
+                    .ok_or_else(|| anyhow!("path is outside an open native worktree"))?;
+                let matcher = PathMatcher::new([relative_path], path_style)
+                    .map_err(|error| anyhow!("invalid diagnostics path: {error}"))?;
+                let diagnostics = cx
+                    .update(|cx| {
+                        crate::diagnostics::collect_diagnostic_records(
+                            project.clone(),
+                            DiagnosticsOptions {
+                                include_errors: true,
+                                include_warnings: true,
+                                path_matcher: Some(matcher),
+                            },
+                            cx,
+                        )
+                    })
+                    .await?;
+                return Ok(ToolResult::success(
+                    "diagnostics collected through the native project service",
+                    ToolValue::Diagnostics(diagnostics),
+                ));
+            }
+
             let path = match &operation {
                 ToolOperation::ReadFile { path }
                 | ToolOperation::InspectMetadata { path }
@@ -1325,12 +1397,12 @@ impl AgentPanel {
                 | ToolOperation::Delete { path } => path.clone(),
                 ToolOperation::CreateFile { path, .. }
                 | ToolOperation::CreateDirectory { path } => path.clone(),
+                ToolOperation::InspectDiagnostics { path } => path.clone(),
                 ToolOperation::Rename { .. }
                 | ToolOperation::ListDirectory { .. }
                 | ToolOperation::SearchFiles { .. }
                 | ToolOperation::SearchText { .. }
                 | ToolOperation::ExecuteCommand(_)
-                | ToolOperation::InspectDiagnostics { .. }
                 | ToolOperation::GitStatus { .. }
                 | ToolOperation::GitDiff { .. } => {
                     return Ok(ToolResult::failure(
@@ -1864,8 +1936,11 @@ impl AgentPanel {
         let buffer_coordinator = buffer_bridge.coordinator();
         let buffer_receiver = buffer_bridge.receiver();
         let native_buffer_sender = buffer_bridge.keepalive();
-        let orbit_runtime = AgentRuntimeWorker::start_default(RuntimeWorkerConfig::default())
-            .expect("Orbit runtime worker capacities are valid");
+        let orbit_runtime = AgentRuntimeWorker::start_default_with_store_path(
+            paths::database_dir().join("orbit.sqlite"),
+            RuntimeWorkerConfig::default(),
+        )
+        .expect("Orbit runtime worker and durable store are available");
         orbit_runtime
             .configure_native_buffer_coordinator(buffer_coordinator)
             .expect("Orbit native buffer coordinator registration must succeed");
@@ -1877,6 +1952,20 @@ impl AgentPanel {
                     .expect("Orbit tool workspace registration must succeed");
             }
         }
+        let review_workspace_root = project
+            .read(cx)
+            .visible_worktrees(cx)
+            .next()
+            .map(|worktree| worktree.read(cx).abs_path().to_string_lossy().into_owned());
+        let orbit_management = cx.new(|_| OrbitManagementPanel::new());
+        orbit_management.update(cx, |management, _| {
+            management.configure_review(
+                project.clone(),
+                workspace.clone(),
+                orbit_runtime.gpui_client(),
+                review_workspace_root,
+            );
+        });
 
         let mut panel = Self {
             workspace_id,
@@ -1918,14 +2007,16 @@ impl AgentPanel {
             retained_thread_subscriptions: HashMap::default(),
             last_context_source: None,
             orbit_workspace: OrbitAgentWorkspaceReadModel::default(),
-            orbit_management: cx.new(|_| OrbitManagementPanel::new()),
+            orbit_management,
             orbit_management_open: false,
             orbit_runtime,
+            _orbit_event_subscription: Task::ready(()),
             _native_buffer_sender: native_buffer_sender,
             is_active: false,
         };
 
         panel.start_native_buffer_bridge(buffer_receiver, cx);
+        panel.start_orbit_event_subscription(cx);
         panel.ensure_native_agent_connection(cx);
         panel
     }
@@ -7035,7 +7126,22 @@ impl AgentPanel {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.orbit_management_open = !this.orbit_management_open;
                         if this.orbit_management_open {
-                            match this.orbit_runtime.gpui_client().inspect() {
+                            let client = this.orbit_runtime.gpui_client();
+                            match client.drain_events(128) {
+                                Ok(batch) if !batch.is_empty() => {
+                                    log::debug!(
+                                        "Orbit management consumed {} runtime events",
+                                        batch.events.len()
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    log::warn!(
+                                        "Orbit runtime event drain failed while opening management: {error}"
+                                    );
+                                }
+                            }
+                            match client.inspect() {
                                 Ok(runtime_read_model) => {
                                     this.orbit_workspace.task_queue =
                                         Some(runtime_read_model.task_queue.clone());

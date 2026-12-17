@@ -476,3 +476,34 @@ Hàng đợi kiểm thử build và runtime để Product Owner chạy batch t�
 - Regression verification: 125 tests PASS across `orbit_core`, `orbit_models`, `orbit_tasks`, `orbit_agent`; `cargo fmt --all -- --check`, targeted Clippy `orbit_agent -D warnings` and `cargo check --offline --locked -j 1 -p zed --bin orbit` PASS.
 - No release compilation, executable launch, live provider call, Zed credential access, tool/MCP/shell execution or durable persistence work. Live status remains `LIVE_INFERENCE_NOT_RUN`.
 - Next queue item after owner acceptance: `STORE-001` for durable Orbit-scoped credentials and restart recovery; no automatic paid fallback or overage path.
+# ORBIT-PRE-RELEASE-002 - 2026-12-16
+
+- Targeted development verification passed for the scoped diagnostics bridge and runtime event-drain API: offline locked check, `orbit_agent` 60/60, fmt, Clippy `-D warnings`, isolated CLI help/status/ask and `git diff --check`.
+- Keep release compilation/package/signing deferred. Preserve `native/target` caches and the pinned Rust 1.100.0 MSVC configuration.
+- Queue next: native diff/review artifact integration using existing `buffer_diff` infrastructure, continuous GPUI event subscription, full CLI approval/streaming/recovery matrix, live provider/MCP only after explicit policy/fixture approval, and bounded root-cause diagnosis of the existing `agent_ui` hang.
+
+# ORBIT-PRE-RELEASE-003 - 2026-12-16
+
+# ORBIT-CORE-ACCEPTANCE-001 - 2026-12-16
+
+# NATIVE-REVIEW-CLOSURE-001 - 2026-12-16
+
+## NATIVE-REVIEW-CLOSURE-001 RESUME - 2026-12-17
+
+- Completed the deterministic disposable worker fixture: actual Agent create/edit mutations, native diff deployment, review entity Accept/Reject and durable restart restoration are verified; fixture `1/1` and Orbit regression `169/169` pass.
+- Keep `NATIVE_REVIEW_PARTIAL`: the remaining queue item is a safe GPUI/native executable harness that proves real mouse clicks, dirty-buffer/user-edit conflict and rename/delete presentation. Do not substitute direct entity calls for click evidence.
+- Preserve pinned Rust 1.100.0 MSVC, offline locked cache and no release build/package/signing until that acceptance evidence is available.
+
+- Final debug build command: `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit` — exit 0, 2m33s. Companion `cli` build also passed so native startup could resolve `cli.exe`.
+- Artifact: `native/target/debug/orbit.exe`, SHA-256 `86e39a893a38e056960c21170c2c253f9a5cd1f07d952bd49bd1a8f5a67ce585`; no release/package/signing action.
+- Next queue: owner-assisted deterministic Agent mutation fixture in the running native worker, then actual Review page/diff hunk/control clicks and restart persistence. Keep `NATIVE_REVIEW_PARTIAL` until those interactions are evidenced.
+
+- Targeted typed diagnostics bridge is verified with pinned Rust 1.100.0 MSVC, offline locked tests/check, fmt and Clippy; no native release build is required for this scoped change.
+- Preserve the existing debug Orbit artifact/cache and Cargo.lock; do not run release/package/signing for this checkpoint.
+- Next queue item remains Orbit-native diff/review integration using the existing `buffer_diff`/GPUI editor infrastructure, followed by disposable native E2E and full CLI lifecycle evidence.
+
+- Final development build and actual Orbit disposable startup completed with pinned Rust 1.100.0 MSVC, offline, locked, `-j 1`; artifact metadata now identifies Orbit Dev. Do not run release/package/signing in this milestone.
+- Regression evidence: consolidated `cargo test --offline --locked -j 1 -p orbit_core -p orbit_models -p orbit_tasks -p orbit_agent -p orbit_store` = 169/169; `agent_ui --lib orbit_management` = 5/5; affected check, fmt, Clippy and diff check PASS.
+- CLI performance baseline: correct `orbit_cli` artifact measured help 55.42 ms, status 184.29 ms, ask 125.81 ms under disposable profile. Streaming/context/database/cancellation/worker-shutdown latency remains unmeasured.
+- Next queue: native diff/review artifact and conflict UI, structured diagnostics/navigation, full CLI lifecycle/command acceptance, approved MCP fixture transport, root-cause diagnosis of the GPUI hang, then final QA review.
+
