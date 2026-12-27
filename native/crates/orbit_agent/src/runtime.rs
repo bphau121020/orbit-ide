@@ -312,6 +312,13 @@ fn parse_checkpoint_payload(
     Ok(checkpoint)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolInvocation {
+    Agent,
+    ExplicitCommand,
+    ReviewRollback,
+}
+
 pub enum RuntimeCommand {
     RegisterModel {
         record: ModelRecord,
@@ -341,6 +348,13 @@ pub enum RuntimeCommand {
         id: String,
         explicit_approval: bool,
     },
+    CallLocalMcp {
+        id: String,
+        text: String,
+        explicit_approval: bool,
+        cancelled: bool,
+        now_ms: u64,
+    },
     CreateSession {
         mode: AgentMode,
     },
@@ -350,6 +364,10 @@ pub enum RuntimeCommand {
     SetMode {
         session_id: AgentSessionId,
         mode: AgentMode,
+    },
+    PreferModel {
+        session_id: AgentSessionId,
+        model: Option<ModelKey>,
     },
     SubmitPrompt {
         session_id: Option<AgentSessionId>,
@@ -371,6 +389,12 @@ pub enum RuntimeCommand {
         instructions: String,
         now_ms: u64,
     },
+    DispatchTurn {
+        session_id: AgentSessionId,
+        turn_id: AgentTurnId,
+        model: ModelKey,
+        now_ms: u64,
+    },
     StartEligibleTask {
         context_window: u64,
         reserved_output: u64,
@@ -381,6 +405,11 @@ pub enum RuntimeCommand {
         now_ms: u64,
     },
     ResumeTask {
+        now_ms: u64,
+    },
+    CancelSessionRequest {
+        session_id: AgentSessionId,
+        request_id: RequestId,
         now_ms: u64,
     },
     RequestCancellation {
@@ -430,6 +459,7 @@ pub enum RuntimeCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuntimeCommandResult {
+    ModelPreferenceUpdated,
     ModelRegistered,
     ProviderRegistered,
     PermissionGranted,
@@ -443,6 +473,10 @@ pub enum RuntimeCommandResult {
         item_id: ContextItemId,
     },
     McpServerRegistered,
+    LocalMcpFinished {
+        action_id: String,
+        outcome: crate::skills_mcp::McpCallOutcome,
+    },
     McpConnectionState {
         id: String,
         state: McpServerState,
@@ -570,10 +604,22 @@ pub struct RuntimeReadModel {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentSessionReadModel {
+    pub latest_request: Option<(RequestId, RequestLifecycle)>,
+    pub preferred_model: Option<ModelKey>,
+    pub files: Vec<(ContextItemId, String)>,
     pub id: AgentSessionId,
     pub mode: AgentMode,
     pub turn_count: usize,
     pub active_task: Option<TaskId>,
+    pub turns: Vec<AgentTurnReadModel>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AgentTurnReadModel {
+    pub activity: Vec<String>,
+    pub id: AgentTurnId,
+    pub prompt: String,
+    pub response: String,
 }
 
 #[derive(Debug)]
@@ -707,14 +753,70 @@ impl From<McpRegistryError> for RuntimeError {
     }
 }
 
+type StoredFile = (
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    bool,
+    u32,
+    u32,
+    bool,
+    u64,
+);
+
+fn all_context_items(context: &ContextAssembler) -> Result<Vec<ContextItem>, RuntimeError> {
+    let selection = context.select(&crate::ContextBudget::new(u64::MAX, 0, 0)?)?;
+    if !selection.omitted_optional.is_empty() {
+        return Err(RuntimeError::InvalidState("Context token overflow"));
+    }
+    Ok(selection.items)
+}
+
+fn edit_session_files(
+    store: &OrbitStore,
+    session: &mut RuntimeSession,
+    edit: impl FnOnce(&mut ContextAssembler) -> Result<(), RuntimeError>,
+) -> Result<(), RuntimeError> {
+    let mut staged = ContextAssembler::new(128, 128 * 1024);
+    for item in all_context_items(&session.context)? {
+        staged.add(item)?;
+    }
+    edit(&mut staged)?;
+    let files: Vec<StoredFile> = all_context_items(&staged)?
+        .into_iter()
+        .filter_map(|item| {
+            let ContextPayload::FileReference(file) = item.payload else {
+                return None;
+            };
+            Some((
+                item.id.as_str().to_owned(),
+                file.path,
+                file.symbol,
+                item.source.source,
+                item.source.revision,
+                item.requirement == ContextRequirement::Required,
+                item.priority,
+                item.relevance,
+                matches!(item.tokens, TokenCount::Verified(_)),
+                item.tokens.value(),
+            ))
+        })
+        .collect();
+    store.save_session_files(session.id.0, json!(files).to_string())?;
+    session.context = staged;
+    Ok(())
+}
+
 struct RuntimeSession {
     id: AgentSessionId,
     reference: crate::SessionRef,
     mode: AgentMode,
+    preferred_model: Option<ModelKey>,
     turns: BTreeMap<AgentTurnId, String>,
     context: ContextAssembler,
     context_session: ContextSession,
-    last_prompt: String,
     responses: BTreeMap<AgentTurnId, String>,
     active_task: Option<TaskId>,
 }
@@ -728,6 +830,7 @@ pub struct AgentSessionDriver {
     selected_session: Option<AgentSessionId>,
     task_sessions: BTreeMap<TaskId, AgentSessionId>,
     task_turns: BTreeMap<TaskId, (AgentSessionId, AgentTurnId)>,
+    activity: VecDeque<(AgentSessionId, AgentTurnId, String)>,
     request_tasks: BTreeMap<RequestId, TaskId>,
     request_turns: BTreeMap<RequestId, (AgentSessionId, AgentTurnId)>,
     request_models: BTreeMap<RequestId, ModelKey>,
@@ -863,6 +966,7 @@ impl AgentSessionDriver {
             selected_session: None,
             task_sessions: BTreeMap::new(),
             task_turns: BTreeMap::new(),
+            activity: VecDeque::new(),
             request_tasks: BTreeMap::new(),
             request_turns: BTreeMap::new(),
             request_models: BTreeMap::new(),
@@ -893,6 +997,10 @@ impl AgentSessionDriver {
         }
         driver.restore_from_store()?;
         Ok(driver)
+    }
+
+    pub(crate) fn store(&self) -> Option<&OrbitStore> {
+        self.store.as_deref()
     }
 
     pub(crate) fn acquire_runtime_ownership(&mut self) -> Result<(), RuntimeError> {
@@ -1009,11 +1117,7 @@ impl AgentSessionDriver {
             created_at_unix_seconds: now_ms / 1_000,
             completed_actions,
             pending_actions,
-            task_objective: if session.last_prompt.trim().is_empty() {
-                task.instructions.clone()
-            } else {
-                session.last_prompt.clone()
-            },
+            task_objective: task.instructions.clone(),
             progress: ProgressSummary {
                 completed_steps: Vec::new(),
                 remaining_work: vec![format!("task-state:{:?}", task.state)],
@@ -1058,6 +1162,50 @@ impl AgentSessionDriver {
         };
         let sessions = store.sessions()?;
         for record in sessions {
+            let preferred_model = record.selected_model.as_deref().and_then(|key| {
+                key.split_once([':', '/'])
+                    .and_then(|(provider, model)| parse_model_key(provider, model))
+            });
+            let files: Vec<StoredFile> =
+                serde_json::from_str(&store.session_files(record.session_id)?)
+                    .map_err(|_| StoreError::Corrupt("invalid session files".to_owned()))?;
+            let mut context = ContextAssembler::new(128, 128 * 1024);
+            let mut context_session = ContextSession::new(32);
+            for (
+                id,
+                path,
+                symbol,
+                source,
+                revision,
+                required,
+                priority,
+                relevance,
+                verified,
+                tokens,
+            ) in files
+            {
+                let file = FileReference::new(path, symbol)
+                    .map_err(|_| StoreError::Corrupt("invalid file reference".to_owned()))?;
+                let item = ContextItem::new(
+                    id,
+                    ContextPayload::FileReference(file),
+                    if required {
+                        ContextRequirement::Required
+                    } else {
+                        ContextRequirement::Optional
+                    },
+                    priority,
+                    relevance,
+                    if verified {
+                        TokenCount::Verified(tokens)
+                    } else {
+                        TokenCount::Estimated(tokens)
+                    },
+                    ContextProvenance::new(source, revision)?,
+                )?;
+                context.add(item.clone())?;
+                context_session.record(&[item]);
+            }
             let mode = parse_mode(&record.mode).ok_or_else(|| {
                 RuntimeError::Store(StoreError::Corrupt(format!(
                     "invalid session mode: {}",
@@ -1071,10 +1219,6 @@ impl AgentSessionDriver {
                 })?;
             self.next_session_id = self.next_session_id.max(id.0.saturating_add(1));
             let turns = store.turns(record.session_id)?;
-            let last_prompt = turns
-                .last()
-                .map(|turn| turn.prompt.clone())
-                .unwrap_or_default();
             let mut responses = BTreeMap::new();
             let turn_map = turns
                 .into_iter()
@@ -1090,10 +1234,10 @@ impl AgentSessionDriver {
                     id,
                     reference,
                     mode,
+                    preferred_model,
                     turns: turn_map,
-                    context: ContextAssembler::new(128, 128 * 1024),
-                    context_session: ContextSession::new(32),
-                    last_prompt,
+                    context,
+                    context_session,
                     responses,
                     active_task: None,
                 },
@@ -1103,6 +1247,11 @@ impl AgentSessionDriver {
             }
         }
         for record in store.requests()? {
+            self.gateway.observe_persisted_request(
+                record.request_id,
+                record.attempt_id,
+                record.network_attempt_id,
+            );
             let lifecycle = parse_request_lifecycle(&record.lifecycle).ok_or_else(|| {
                 RuntimeError::Store(StoreError::Corrupt(format!(
                     "invalid request lifecycle: {}",
@@ -1128,6 +1277,11 @@ impl AgentSessionDriver {
             }
             self.request_lifecycles
                 .insert(RequestId(record.request_id), lifecycle);
+            self.record_turn_activity(
+                AgentSessionId(record.session_id),
+                AgentTurnId(record.turn_id),
+                format!("Request · {lifecycle:?}"),
+            );
             self.request_lifecycle_sequences
                 .insert(RequestId(record.request_id), 1);
         }
@@ -1161,6 +1315,7 @@ impl AgentSessionDriver {
                 }
             };
             let task_id = TaskId(record.task_id);
+            self.next_task_id = self.next_task_id.max(record.task_id.saturating_add(1));
             let attempt_id = orbit_tasks::ExecutionAttemptId {
                 task_id,
                 sequence: record.attempt_id,
@@ -1215,6 +1370,12 @@ impl AgentSessionDriver {
                 .coordinator_mut()
                 .create_task(spec, record.created_at_ms)?;
         }
+        for (task, turn) in store.task_turns()? {
+            let task = TaskId(task);
+            if let Some(&session) = self.task_sessions.get(&task) {
+                self.restore_binding(task, session, AgentTurnId(turn))?;
+            }
+        }
         for record in checkpoint_records {
             let checkpoint = parse_checkpoint_payload(&record.payload_json, &record)
                 .map_err(StoreError::Corrupt)?;
@@ -1259,6 +1420,14 @@ impl AgentSessionDriver {
             self.checkpoints.insert(checkpoint)?;
         }
         for record in store.changes()? {
+            let task = TaskId(record.task_id);
+            if self.task_sessions.contains_key(&task) {
+                self.restore_binding(
+                    task,
+                    AgentSessionId(record.session_id),
+                    AgentTurnId(record.turn_id),
+                )?;
+            }
             let action_id = ActionId::new(record.action_id).map_err(|_| {
                 RuntimeError::Store(StoreError::Corrupt("invalid change action id".to_owned()))
             })?;
@@ -1396,8 +1565,105 @@ impl AgentSessionDriver {
                 let state = self.mcp.connect(&id, explicit_approval)?;
                 Ok(RuntimeCommandResult::McpConnectionState { id, state })
             }
+            RuntimeCommand::CallLocalMcp {
+                id,
+                text,
+                explicit_approval,
+                cancelled,
+                now_ms,
+            } => {
+                use crate::skills_mcp::McpCallOutcome;
+                let store = self.store.as_ref().ok_or(RuntimeError::InvalidState(
+                    "local MCP needs a durable journal",
+                ))?;
+                let receipt = self.mcp.prepare_call(
+                    &id,
+                    "echo",
+                    serde_json::json!({"text":text}),
+                    explicit_approval,
+                )?;
+                let task_id = TaskId(self.next_task_id);
+                self.next_task_id = self
+                    .next_task_id
+                    .checked_add(1)
+                    .ok_or(RuntimeError::IdentityOverflow)?;
+                let attempt = orbit_tasks::ExecutionAttemptId {
+                    task_id,
+                    sequence: 1,
+                };
+                let sequence = self.next_action_sequence;
+                self.next_action_sequence = sequence
+                    .checked_add(1)
+                    .ok_or(RuntimeError::IdentityOverflow)?;
+                let action = ActionId::new(format!("local-mcp-{}-{sequence}", task_id.0))
+                    .map_err(|_| RuntimeError::IdentityOverflow)?;
+                let save = |status: &str| {
+                    store.save_journal(JournalRecord {
+                        task_id: task_id.0,
+                        attempt_id: attempt.sequence,
+                        action_id: action.as_str().to_owned(),
+                        status: status.to_owned(),
+                        durable_intent: true,
+                        effect: "ReadOnly".into(),
+                        updated_at_ms: now_ms,
+                    })
+                };
+                self.journal.record(
+                    ToolActionRecord::planned(
+                        action.clone(),
+                        task_id,
+                        attempt,
+                        ToolEffect::ReadOnly,
+                        sequence,
+                    )
+                    .with_partial_side_effect(false),
+                )?;
+                save("Started")?;
+                self.journal
+                    .transition(&action, &task_id, &attempt, JournalStatus::Started)?;
+                let outcome = self.mcp.finish_local(&receipt, cancelled)?;
+                let status = match &outcome {
+                    McpCallOutcome::Success(_) => JournalStatus::ConfirmedSuccess,
+                    McpCallOutcome::Cancelled => JournalStatus::Cancelled,
+                    McpCallOutcome::Failed(_) => JournalStatus::ConfirmedFailure,
+                    _ => JournalStatus::OutcomeUnknown,
+                };
+                save(&format!("{status:?}"))?;
+                self.journal
+                    .transition(&action, &task_id, &attempt, status)?;
+                Ok(RuntimeCommandResult::LocalMcpFinished {
+                    action_id: action.as_str().to_owned(),
+                    outcome,
+                })
+            }
             RuntimeCommand::CreateSession { mode } => self.create_session(mode),
             RuntimeCommand::SelectSession { session_id } => self.select_session(session_id),
+            RuntimeCommand::PreferModel { session_id, model } => {
+                if let Some(key) = &model
+                    && !self
+                        .gateway
+                        .coordinator()
+                        .model_registry()
+                        .list()
+                        .any(|record| &record.key == key)
+                {
+                    return Err(RuntimeError::InvalidState("Unknown model"));
+                }
+                let session = self
+                    .sessions
+                    .get_mut(&session_id)
+                    .ok_or(RuntimeError::SessionNotFound(session_id))?;
+                if let Some(store) = &self.store {
+                    store.save_session_model(
+                        session_id.0,
+                        model.as_ref().map(ToString::to_string),
+                    )?;
+                }
+                session.preferred_model = model;
+                let mode = session.mode;
+                self.emit(RuntimeEvent::SessionUpdated { session_id, mode });
+                Ok(RuntimeCommandResult::ModelPreferenceUpdated)
+            }
             RuntimeCommand::SetMode { session_id, mode } => self.set_mode(session_id, mode),
             RuntimeCommand::SubmitPrompt {
                 session_id,
@@ -1418,14 +1684,87 @@ impl AgentSessionDriver {
                 instructions,
                 now_ms,
             } => self.enqueue_task(session_id, project_id, title, instructions, now_ms),
+            RuntimeCommand::DispatchTurn {
+                session_id,
+                turn_id,
+                model,
+                now_ms,
+            } => {
+                let session = self
+                    .sessions
+                    .get(&session_id)
+                    .ok_or(RuntimeError::SessionNotFound(session_id))?;
+                if self.selected_session != Some(session_id)
+                    || session.preferred_model.as_ref() != Some(&model)
+                    || !session.mode.allows_task_start()
+                {
+                    return Err(RuntimeError::InvalidState("Session or model changed"));
+                }
+                let task = self
+                    .task_turns
+                    .iter()
+                    .find_map(|(task, pair)| (*pair == (session_id, turn_id)).then_some(*task))
+                    .ok_or(RuntimeError::NoEligibleTask)?;
+                let record = self
+                    .gateway
+                    .coordinator()
+                    .model_registry()
+                    .get(&model)
+                    .ok_or(RuntimeError::InvalidState("Model unavailable"))?;
+                let window = record
+                    .context_limit
+                    .ok_or(RuntimeError::InvalidState("Missing context limit"))?;
+                let output = record
+                    .output_limit
+                    .ok_or(RuntimeError::InvalidState("Missing output limit"))?
+                    .min(1024);
+                if output == 0 || self.store.is_none() {
+                    return Err(RuntimeError::InvalidState("Durable dispatch unavailable"));
+                }
+                self.start_eligible_task(window, output, 256, now_ms, Some((task, model)))
+            }
             RuntimeCommand::StartEligibleTask {
                 context_window,
                 reserved_output,
                 safety_margin,
                 now_ms,
-            } => self.start_eligible_task(context_window, reserved_output, safety_margin, now_ms),
+            } => self.start_eligible_task(
+                context_window,
+                reserved_output,
+                safety_margin,
+                now_ms,
+                None,
+            ),
             RuntimeCommand::PauseTask { now_ms } => self.pause_task(now_ms),
             RuntimeCommand::ResumeTask { now_ms } => self.resume_task(now_ms),
+            RuntimeCommand::CancelSessionRequest {
+                session_id,
+                request_id,
+                now_ms,
+            } => {
+                let task = self
+                    .gateway
+                    .coordinator()
+                    .active_binding()
+                    .ok_or(RuntimeError::NoEligibleTask)?
+                    .task_id;
+                if self.request_tasks.get(&request_id) != Some(&task)
+                    || self.request_turns.get(&request_id).map(|pair| pair.0) != Some(session_id)
+                    || self
+                        .request_lifecycles
+                        .get(&request_id)
+                        .is_none_or(|state| state.is_terminal())
+                {
+                    return Err(RuntimeError::InvalidState("stale cancellation request"));
+                }
+                self.gateway.request_cancellation(request_id, now_ms)?;
+                self.persist_task_snapshot(task, true, now_ms)?;
+                self.emit(RuntimeEvent::TaskUpdated {
+                    task_id: task,
+                    state: TaskState::Running,
+                });
+                Ok(RuntimeCommandResult::CancellationRequested { task_id: task })
+            }
             RuntimeCommand::RequestCancellation { now_ms } => self.request_cancellation(now_ms),
             RuntimeCommand::ApproveAction {
                 request,
@@ -1439,13 +1778,25 @@ impl AgentSessionDriver {
                 approval_id,
                 operation,
                 now_ms,
-            } => self.execute_tool(request, approval_id, operation, now_ms, false),
+            } => self.execute_tool(
+                request,
+                approval_id,
+                operation,
+                now_ms,
+                ToolInvocation::Agent,
+            ),
             RuntimeCommand::ExecuteUserCommand {
                 request,
                 approval_id,
                 operation,
                 now_ms,
-            } => self.execute_tool(request, approval_id, operation, now_ms, true),
+            } => self.execute_tool(
+                request,
+                approval_id,
+                operation,
+                now_ms,
+                ToolInvocation::ExplicitCommand,
+            ),
             RuntimeCommand::InspectChanges => Ok(RuntimeCommandResult::Changes {
                 changes: self.changes.entries().cloned().collect(),
             }),
@@ -1476,7 +1827,12 @@ impl AgentSessionDriver {
 
     pub fn read_model(&self) -> RuntimeReadModel {
         let coordinator = self.gateway.coordinator();
-        let models = coordinator.model_registry().list().cloned().collect();
+        let models = coordinator
+            .model_registry()
+            .list()
+            .filter(|record| self.gateway.permits_turn(&record.key, true, None))
+            .cloned()
+            .collect();
         let usage = coordinator.usage_summary().ok();
         let observatory = ObservatoryModel::snapshot(coordinator.model_registry()).ok();
         let request_lifecycle = self
@@ -1488,10 +1844,35 @@ impl AgentSessionDriver {
             .sessions
             .values()
             .map(|session| AgentSessionReadModel {
+                latest_request: self
+                    .request_lifecycles
+                    .iter()
+                    .rev()
+                    .find_map(|(id, state)| {
+                        (self.request_turns.get(id).map(|pair| pair.0) == Some(session.id))
+                            .then_some((*id, *state))
+                    }),
+                files: session.context.file_references(),
+                preferred_model: session.preferred_model.clone(),
                 id: session.id,
                 mode: session.mode,
                 turn_count: session.turns.len(),
                 active_task: session.active_task,
+                turns: session
+                    .turns
+                    .iter()
+                    .map(|(id, prompt)| AgentTurnReadModel {
+                        activity: self
+                            .activity
+                            .iter()
+                            .filter(|(s, t, _)| *s == session.id && t == id)
+                            .map(|(_, _, line)| line.clone())
+                            .collect(),
+                        id: *id,
+                        prompt: prompt.clone(),
+                        response: session.responses.get(id).cloned().unwrap_or_default(),
+                    })
+                    .collect(),
             })
             .collect();
         RuntimeReadModel {
@@ -1536,10 +1917,10 @@ impl AgentSessionDriver {
                 id,
                 reference,
                 mode,
+                preferred_model: None,
                 turns: BTreeMap::new(),
                 context: ContextAssembler::new(128, 128 * 1024),
                 context_session: ContextSession::new(32),
-                last_prompt: String::new(),
                 responses: BTreeMap::new(),
                 active_task: None,
             },
@@ -1581,17 +1962,17 @@ impl AgentSessionDriver {
         if session.active_task.is_some() && !mode.allows_task_start() {
             return Err(RuntimeError::ModeDenied(mode));
         }
-        session.mode = mode;
         if let Some(store) = &self.store {
             store.save_session(SessionRecord {
                 session_id: session_id.0,
                 mode: mode_label(mode).to_owned(),
-                selected_model: None,
+                selected_model: session.preferred_model.as_ref().map(ToString::to_string),
                 summary: None,
                 created_at_ms: 0,
                 updated_at_ms: 0,
             })?;
         }
+        session.mode = mode;
         self.emit(RuntimeEvent::SessionUpdated { session_id, mode });
         Ok(RuntimeCommandResult::ModeChanged { session_id, mode })
     }
@@ -1629,7 +2010,6 @@ impl AgentSessionDriver {
                 .ok_or(RuntimeError::SessionNotFound(session_id))?;
             session.context.add(item.clone())?;
             session.context_session.record(&[item]);
-            session.last_prompt = prompt.clone();
             session.turns.insert(turn_id, prompt.clone());
             session.responses.insert(turn_id, String::new());
             session.mode
@@ -1657,11 +2037,13 @@ impl AgentSessionDriver {
                 ProjectId(0),
                 prompt.clone(),
                 prompt,
+                Some(turn_id),
                 now_ms,
             )?)
         };
         if let Some(task_id) = task_id {
             self.task_turns.insert(task_id, (session_id, turn_id));
+            self.record_activity(task_id, format!("{mode:?} · queued"));
         }
         self.emit(RuntimeEvent::TurnUpdated {
             session_id,
@@ -1683,7 +2065,13 @@ impl AgentSessionDriver {
             .sessions
             .get_mut(&session_id)
             .ok_or(RuntimeError::SessionNotFound(session_id))?;
-        session.context.add(item.clone())?;
+        if let Some(store) = &self.store
+            && matches!(&item.payload, ContextPayload::FileReference(_))
+        {
+            edit_session_files(store, session, |context| Ok(context.add(item.clone())?))?;
+        } else {
+            session.context.add(item.clone())?;
+        }
         session.context_session.record(&[item]);
         Ok(RuntimeCommandResult::ContextUpdated { session_id })
     }
@@ -1697,7 +2085,20 @@ impl AgentSessionDriver {
             .sessions
             .get_mut(&session_id)
             .ok_or(RuntimeError::SessionNotFound(session_id))?;
-        if !session.context.remove(&item_id) {
+        if let Some(store) = &self.store
+            && session
+                .context
+                .file_references()
+                .iter()
+                .any(|(id, _)| id == &item_id)
+        {
+            edit_session_files(store, session, |context| {
+                context
+                    .remove(&item_id)
+                    .then_some(())
+                    .ok_or(RuntimeError::Unsupported("context item not found"))
+            })?;
+        } else if !session.context.remove(&item_id) {
             return Err(RuntimeError::Unsupported("context item not found"));
         }
         Ok(RuntimeCommandResult::ContextUpdated { session_id })
@@ -1719,8 +2120,14 @@ impl AgentSessionDriver {
         if matches!(mode, AgentMode::Ask) {
             return Err(RuntimeError::ModeDenied(mode));
         }
-        let task_id =
-            self.create_task_for_session(session_id, project_id, title, instructions, now_ms)?;
+        let task_id = self.create_task_for_session(
+            session_id,
+            project_id,
+            title,
+            instructions,
+            None,
+            now_ms,
+        )?;
         let snapshot = self.gateway.coordinator().snapshot(task_id)?;
         Ok(RuntimeCommandResult::TaskEnqueued { snapshot })
     }
@@ -1731,6 +2138,7 @@ impl AgentSessionDriver {
         project_id: ProjectId,
         title: String,
         instructions: String,
+        turn: Option<AgentTurnId>,
         now_ms: u64,
     ) -> Result<TaskId, RuntimeError> {
         let task_id = TaskId(self.next_task_id);
@@ -1763,19 +2171,22 @@ impl AgentSessionDriver {
         }
         self.gateway.coordinator_mut().create_task(spec, now_ms)?;
         if let Some(store) = &self.store {
-            store.save_task(TaskRecord {
-                task_id: task_id.0,
-                session_id: Some(session_id.0),
-                project_id: project_id.0.to_string(),
-                title: self.gateway.coordinator().snapshot(task_id)?.title,
-                instructions: self.gateway.coordinator().snapshot(task_id)?.instructions,
-                state: "Backlog".to_owned(),
-                queue_order: task_id.0,
-                dependencies: Vec::new(),
-                unresolved_outcome: false,
-                created_at_ms: now_ms,
-                updated_at_ms: now_ms,
-            })?;
+            store.save_task_with_turn(
+                TaskRecord {
+                    task_id: task_id.0,
+                    session_id: Some(session_id.0),
+                    project_id: project_id.0.to_string(),
+                    title: self.gateway.coordinator().snapshot(task_id)?.title,
+                    instructions: self.gateway.coordinator().snapshot(task_id)?.instructions,
+                    state: "Backlog".to_owned(),
+                    queue_order: task_id.0,
+                    dependencies: Vec::new(),
+                    unresolved_outcome: false,
+                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
+                },
+                turn.map(|id| id.0),
+            )?;
         }
         self.task_sessions.insert(task_id, session_id);
         self.sessions
@@ -1822,6 +2233,7 @@ impl AgentSessionDriver {
         reserved_output: u64,
         safety_margin: u64,
         now_ms: u64,
+        explicit: Option<(TaskId, ModelKey)>,
     ) -> Result<RuntimeCommandResult, RuntimeError> {
         if let Some(session_id) = self.selected_session {
             let mode = self
@@ -1833,11 +2245,27 @@ impl AgentSessionDriver {
                 return Err(RuntimeError::ModeDenied(mode));
             }
         }
-        let binding = self
-            .gateway
-            .coordinator_mut()
-            .start_next(now_ms)?
-            .ok_or(RuntimeError::NoEligibleTask)?;
+        let budget = crate::ContextBudget::new(context_window, reserved_output, safety_margin)?;
+        let authorization = if let Some((task, key)) = &explicit {
+            let prompt = self
+                .task_turns
+                .get(task)
+                .and_then(|(session, turn)| self.sessions.get(session)?.turns.get(turn))
+                .ok_or(RuntimeError::NoEligibleTask)?;
+            Some(self.gateway.bind_turn(key, prompt.as_bytes()).ok_or(
+                RuntimeError::InvalidState("Provider authorization unavailable for this turn"),
+            )?)
+        } else {
+            None
+        };
+        let binding = if let Some((task, _)) = &explicit {
+            self.gateway.coordinator_mut().start_task(*task, now_ms)?
+        } else {
+            self.gateway
+                .coordinator_mut()
+                .start_next(now_ms)?
+                .ok_or(RuntimeError::NoEligibleTask)?
+        };
         let task_id = binding.task_id;
         let attempt = binding.attempt;
         self.persist_task_snapshot(task_id, true, now_ms)?;
@@ -1852,7 +2280,6 @@ impl AgentSessionDriver {
         if !session.mode.allows_task_start() {
             return Err(RuntimeError::ModeDenied(session.mode));
         }
-        let budget = crate::ContextBudget::new(context_window, reserved_output, safety_margin)?;
         let selection = match session.context.select(&budget) {
             Ok(selection) => selection,
             Err(error) => {
@@ -1868,7 +2295,36 @@ impl AgentSessionDriver {
             }
         };
         let mut routing_request = RoutingRequest::default();
+        if let Some((_, key)) = &explicit {
+            routing_request
+                .required_capabilities
+                .insert(orbit_models::Capability::Chat);
+            routing_request.excluded_models.extend(
+                self.gateway
+                    .coordinator()
+                    .model_registry()
+                    .list()
+                    .filter(|record| &record.key != key)
+                    .map(|record| record.key.clone()),
+            );
+        }
+        if let Some(key) = &session.preferred_model {
+            routing_request.mode = orbit_models::RoutingMode::ExplicitPreferred;
+            routing_request.preferred_model = Some(key.clone());
+        }
         routing_request.input_tokens = selection.total_tokens();
+        routing_request.excluded_models.extend(
+            self.gateway
+                .coordinator()
+                .model_registry()
+                .list()
+                .filter(|model| {
+                    !self
+                        .gateway
+                        .permits_turn(&model.key, explicit.is_some(), None)
+                })
+                .map(|model| model.key.clone()),
+        );
         routing_request.output_tokens = reserved_output;
         routing_request.now_ms = now_ms;
         let routing = self.gateway.coordinator().route(&routing_request);
@@ -1893,12 +2349,15 @@ impl AgentSessionDriver {
             });
             return Err(RuntimeError::NoEligibleModel(routing));
         };
-        let turn_id = session
-            .turns
-            .keys()
-            .next_back()
-            .copied()
+        let &(owner, turn_id) = self
+            .task_turns
+            .get(&task_id)
             .ok_or(RuntimeError::InvalidState("task has no originating turn"))?;
+        let prompt = session
+            .turns
+            .get(&turn_id)
+            .filter(|_| owner == session_id)
+            .ok_or(RuntimeError::InvalidState("invalid task turn binding"))?;
         self.gateway.set_dispatch_context(DispatchContext {
             session_id: session_id.0,
             turn_id: turn_id.0,
@@ -1907,12 +2366,13 @@ impl AgentSessionDriver {
         if let Some(store) = &self.store {
             store.integrity_check()?;
         }
-        let result = self.gateway.dispatch(
+        let result = self.gateway.dispatch_turn(
             task_id,
             model,
-            session.last_prompt.as_bytes().to_vec(),
+            prompt.as_bytes().to_vec(),
             routing_request,
             now_ms,
+            authorization,
         );
         match result {
             Ok(request) => {
@@ -2029,11 +2489,9 @@ impl AgentSessionDriver {
         request: ToolRequest,
         approval_id: ApprovalId,
         expires_at_ms: u64,
-        _now_ms: u64,
+        now_ms: u64,
     ) -> Result<RuntimeCommandResult, RuntimeError> {
         let mode = self.mode_for_task(request.task_id)?;
-        self.permissions
-            .issue_approval(approval_id, &request, expires_at_ms)?;
         let (mut decision, mut reason) = (
             PermissionDecision::Allow,
             PermissionReason::ExplicitApproval,
@@ -2041,6 +2499,12 @@ impl AgentSessionDriver {
         if !mode.allows_tool(request.kind) {
             decision = PermissionDecision::Deny;
             reason = PermissionReason::LocalFirstPolicy;
+        } else if expires_at_ms <= now_ms {
+            decision = PermissionDecision::Deny;
+            reason = PermissionReason::ApprovalExpired;
+        } else {
+            self.permissions
+                .issue_approval(approval_id, &request, expires_at_ms)?;
         }
         self.emit(RuntimeEvent::PermissionDecision {
             task_id: request.task_id,
@@ -2105,7 +2569,7 @@ impl AgentSessionDriver {
         approval_id: Option<ApprovalId>,
         operation: ToolOperation,
         now_ms: u64,
-        user_controlled_command: bool,
+        invocation: ToolInvocation,
     ) -> Result<RuntimeCommandResult, RuntimeError> {
         let Some(registry) = self.tools.clone() else {
             return Ok(RuntimeCommandResult::ToolExecuted {
@@ -2237,7 +2701,11 @@ impl AgentSessionDriver {
         } else {
             ChangeEvidence::default()
         };
-        let result = self.execute_tool_operation(&registry, operation, user_controlled_command);
+        let result = self.execute_tool_operation(
+            &registry,
+            operation,
+            invocation == ToolInvocation::ExplicitCommand,
+        );
         if result.outcome == ToolOutcome::Success {
             evidence.resulting_revision = match &result.value {
                 crate::ToolValue::Bytes { sha256, .. } => Some(sha256.clone()),
@@ -2259,7 +2727,13 @@ impl AgentSessionDriver {
         }
         if result.outcome == ToolOutcome::Success && effect != ToolEffect::ReadOnly {
             if self
-                .record_change(&request, &operation_for_review, evidence, now_ms)
+                .record_change(
+                    &request,
+                    &operation_for_review,
+                    evidence,
+                    now_ms,
+                    invocation,
+                )
                 .is_err()
             {
                 self.journal.transition(
@@ -2357,6 +2831,7 @@ impl AgentSessionDriver {
         operation: &ToolOperation,
         evidence: ChangeEvidence,
         now_ms: u64,
+        invocation: ToolInvocation,
     ) -> Result<(), RuntimeError> {
         let Some((session_id, turn_id)) = self.task_turns.get(&request.task_id).copied() else {
             return Err(RuntimeError::InvalidState(
@@ -2401,8 +2876,16 @@ impl AgentSessionDriver {
             attempt_id: request.attempt_id,
             action_id: request.action_id.clone(),
             kind,
-            origin: ChangeOrigin::Agent,
-            disposition: ReviewDisposition::Pending,
+            origin: if invocation == ToolInvocation::ReviewRollback {
+                ChangeOrigin::User
+            } else {
+                ChangeOrigin::Agent
+            },
+            disposition: if invocation == ToolInvocation::ReviewRollback {
+                ReviewDisposition::Accepted
+            } else {
+                ReviewDisposition::Pending
+            },
             path,
             secondary_path,
             original_content: evidence.original_content,
@@ -2498,6 +2981,10 @@ impl AgentSessionDriver {
                     .changes
                     .set_disposition(change_id, ReviewDisposition::Accepted)?;
                 self.persist_change_review(&change, now_ms)?;
+                self.emit(RuntimeEvent::TurnUpdated {
+                    session_id: AgentSessionId(change.session_id),
+                    turn_id: AgentTurnId(change.turn_id),
+                });
                 Ok(RuntimeCommandResult::ChangeReviewed {
                     change,
                     result: ToolResult::success("change accepted", crate::ToolValue::None),
@@ -2542,6 +3029,12 @@ impl AgentSessionDriver {
         now_ms: u64,
     ) -> Result<RuntimeCommandResult, RuntimeError> {
         let change = self.changes.get(change_id)?.clone();
+        if change.disposition != ReviewDisposition::Pending
+            || request.task_id != change.task_id
+            || request.attempt_id != change.attempt_id
+        {
+            return self.undo_conflict(request);
+        }
         let Some(registry) = self.tools.clone() else {
             return Ok(RuntimeCommandResult::ToolExecuted {
                 task_id: request.task_id,
@@ -2553,6 +3046,11 @@ impl AgentSessionDriver {
             });
         };
         let path = PathBuf::from(&change.path);
+        if matches!(change.kind, ChangeKind::Modified | ChangeKind::Deleted)
+            && !matches!((&change.original_content,&change.original_revision),(Some(text),Some(hash)) if crate::content_revision(text)==*hash)
+        {
+            return self.undo_conflict(request);
+        }
         let current_metadata = self.execute_tool_operation(
             &registry,
             ToolOperation::InspectMetadata { path: path.clone() },
@@ -2642,7 +3140,13 @@ impl AgentSessionDriver {
                 }
             }
         };
-        let undo = self.execute_tool(request, approval_id, operation, now_ms, false)?;
+        let undo = self.execute_tool(
+            request,
+            approval_id,
+            operation,
+            now_ms,
+            ToolInvocation::ReviewRollback,
+        )?;
         if matches!(
             &undo,
             RuntimeCommandResult::ToolExecuted {
@@ -2653,8 +3157,10 @@ impl AgentSessionDriver {
                 ..
             }
         ) {
-            self.changes
+            let change = self
+                .changes
                 .set_disposition(change_id, ReviewDisposition::Rejected)?;
+            self.persist_change_review(&change, now_ms)?;
         }
         Ok(undo)
     }
@@ -2771,10 +3277,10 @@ impl AgentSessionDriver {
                 lifecycle,
             });
         }
-        if let Some(bytes) = bytes {
+        if applied && let Some(bytes) = bytes {
             self.emit(RuntimeEvent::StreamDelta { request_id, bytes });
         }
-        if let Some(text) = text {
+        if applied && let Some(text) = text {
             self.emit(RuntimeEvent::StreamText { request_id, text });
         }
         if let Some(task_id) = task_id {
@@ -2943,6 +3449,28 @@ impl AgentSessionDriver {
         })
     }
 
+    fn restore_binding(
+        &mut self,
+        task: TaskId,
+        session: AgentSessionId,
+        turn: AgentTurnId,
+    ) -> Result<(), RuntimeError> {
+        if self.task_sessions.get(&task) != Some(&session)
+            || !self
+                .sessions
+                .get(&session)
+                .is_some_and(|s| s.turns.contains_key(&turn))
+            || self
+                .task_turns
+                .get(&task)
+                .is_some_and(|pair| *pair != (session, turn))
+        {
+            return Err(StoreError::Corrupt("inconsistent task-turn identity".into()).into());
+        }
+        self.task_turns.insert(task, (session, turn));
+        Ok(())
+    }
+
     fn mode_for_task(&self, task_id: TaskId) -> Result<AgentMode, RuntimeError> {
         let session_id = self
             .task_sessions
@@ -2955,7 +3483,42 @@ impl AgentSessionDriver {
             .ok_or(RuntimeError::SessionNotFound(session_id))
     }
 
+    fn record_activity(&mut self, task: TaskId, line: String) {
+        if let Some(&(session, turn)) = self.task_turns.get(&task) {
+            self.record_turn_activity(session, turn, line);
+        }
+    }
+
+    fn record_turn_activity(&mut self, session: AgentSessionId, turn: AgentTurnId, line: String) {
+        if self.activity.len() >= self.event_capacity {
+            self.activity.pop_front();
+        }
+        self.activity.push_back((session, turn, line));
+    }
+
     fn emit(&mut self, event: RuntimeEvent) {
+        match &event {
+            RuntimeEvent::RequestLifecycle {
+                request_id,
+                lifecycle,
+            } => {
+                if let Some(&(session, turn)) = self.request_turns.get(request_id) {
+                    self.record_turn_activity(session, turn, format!("Request · {lifecycle:?}"));
+                }
+            }
+            RuntimeEvent::TaskUpdated { task_id, state } => {
+                self.record_activity(*task_id, format!("Task · {state:?}"))
+            }
+            RuntimeEvent::PermissionDecision {
+                task_id,
+                decision,
+                reason,
+            } => self.record_activity(*task_id, format!("Permission · {decision:?} · {reason:?}")),
+            RuntimeEvent::ToolCompleted {
+                task_id, outcome, ..
+            } => self.record_activity(*task_id, format!("Tool · {outcome:?}")),
+            _ => {}
+        }
         if self.events.len() >= self.event_capacity {
             self.events.pop_front();
         }
@@ -2992,7 +3555,7 @@ mod tests {
 
     struct TestProvider {
         id: orbit_models::ProviderId,
-        requests: Vec<ProviderRequest>,
+        requests: Arc<std::sync::Mutex<Vec<ProviderRequest>>>,
         result: Result<(), ProviderError>,
     }
 
@@ -3002,7 +3565,7 @@ mod tests {
         }
 
         fn start(&mut self, request: &ProviderRequest) -> Result<(), ProviderError> {
-            self.requests.push(request.clone());
+            self.requests.lock().unwrap().push(request.clone());
             self.result.clone()
         }
 
@@ -3075,12 +3638,19 @@ mod tests {
     fn runtime_with_provider(
         provider_result: Result<(), ProviderError>,
     ) -> (AgentSessionDriver, AgentSessionId) {
+        recording_runtime(provider_result, Default::default())
+    }
+
+    fn recording_runtime(
+        provider_result: Result<(), ProviderError>,
+        requests: Arc<std::sync::Mutex<Vec<ProviderRequest>>>,
+    ) -> (AgentSessionDriver, AgentSessionId) {
         let mut runtime = AgentSessionDriver::new_default().unwrap();
         runtime.register_model(verified_model()).unwrap();
         runtime
             .register_provider(Box::new(TestProvider {
                 id: orbit_models::ProviderId::Groq,
-                requests: Vec::new(),
+                requests,
                 result: provider_result,
             }))
             .unwrap();
@@ -3101,6 +3671,39 @@ mod tests {
             })
             .unwrap();
         (runtime, session_id)
+    }
+
+    #[test]
+    fn queued_dispatch_uses_originating_turn() {
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (mut runtime, session_id) = recording_runtime(Ok(()), requests.clone());
+        runtime
+            .execute(RuntimeCommand::SubmitPrompt {
+                session_id: Some(session_id),
+                prompt: "later prompt".into(),
+                now_ms: 2,
+            })
+            .unwrap();
+        let RuntimeCommandResult::TaskStarted { request, .. } = runtime
+            .execute(RuntimeCommand::StartEligibleTask {
+                context_window: 8192,
+                reserved_output: 1024,
+                safety_margin: 256,
+                now_ms: 3,
+            })
+            .unwrap()
+        else {
+            panic!("expected dispatch")
+        };
+        assert_eq!(requests.lock().unwrap()[0].payload, b"hello");
+        let model = runtime.read_model();
+        let turns = &model.sessions[0].turns;
+        assert_eq!(turns[0].activity.last().unwrap(), "Request · Started");
+        assert_eq!(turns[1].activity, ["Agent · queued"]);
+        assert_eq!(
+            runtime.request_turns[&request.request_id],
+            (session_id, runtime.read_model().sessions[0].turns[0].id)
+        );
     }
 
     #[test]
@@ -3165,7 +3768,7 @@ mod tests {
         runtime
             .register_provider(Box::new(TestProvider {
                 id: orbit_models::ProviderId::Groq,
-                requests: Vec::new(),
+                requests: Default::default(),
                 result: Ok(()),
             }))
             .unwrap();
@@ -3579,11 +4182,37 @@ mod tests {
                 now_ms: 2,
             })
             .unwrap();
+        let model = verified_model();
+        let preference = RuntimeCommand::PreferModel {
+            session_id: first,
+            model: Some(model.key.clone()),
+        };
+        let _ = runtime.drain_events(usize::MAX);
+        assert!(runtime.execute(preference).is_err());
+        assert!(runtime.drain_events(usize::MAX).is_empty());
+        runtime.register_model(model.clone()).unwrap();
+        runtime
+            .execute(RuntimeCommand::PreferModel {
+                session_id: first,
+                model: Some(model.key.clone()),
+            })
+            .unwrap();
+        assert_eq!(
+            runtime.drain_events(usize::MAX),
+            [RuntimeEvent::SessionUpdated {
+                session_id: first,
+                mode: AgentMode::Agent,
+            }]
+        );
         let read_model = runtime.read_model();
         assert_eq!(read_model.sessions.len(), 2);
+        assert_eq!(read_model.sessions[0].preferred_model, Some(model.key));
+        assert_eq!(read_model.sessions[1].preferred_model, None);
         assert_eq!(read_model.task_queue.tasks.len(), 2);
         assert_eq!(read_model.sessions[0].turn_count, 1);
         assert_eq!(read_model.sessions[1].turn_count, 1);
+        assert_eq!(read_model.sessions[0].turns[0].prompt, "first");
+        assert_eq!(read_model.sessions[1].turns[0].prompt, "second");
         assert_ne!(
             read_model.sessions[0].active_task,
             read_model.sessions[1].active_task
@@ -3592,6 +4221,17 @@ mod tests {
 
     #[test]
     fn persisted_runtime_restores_sessions_turns_and_safe_tasks() {
+        let model = verified_model();
+        let file = ContextItem::new(
+            "file:1:src/lib.rs",
+            ContextPayload::FileReference(FileReference::new("src/lib.rs", None).unwrap()),
+            ContextRequirement::Required,
+            90,
+            90,
+            TokenCount::Estimated(10),
+            ContextProvenance::new("worktree:1", None).unwrap(),
+        )
+        .unwrap();
         let path = std::env::temp_dir().join(format!(
             "orbit-runtime-store-{}-{}.sqlite",
             std::process::id(),
@@ -3612,6 +4252,15 @@ mod tests {
                 RuntimeCommandResult::SessionCreated { session_id } => session_id,
                 _ => panic!("unexpected result"),
             };
+            runtime.register_model(model.clone()).unwrap();
+            runtime
+                .execute(RuntimeCommand::PreferModel {
+                    session_id,
+                    model: Some(model.key.clone()),
+                })
+                .unwrap();
+            runtime.attach_context(session_id, file.clone()).unwrap();
+            runtime.set_mode(session_id, AgentMode::Agent).unwrap();
             runtime
                 .execute(RuntimeCommand::SubmitPrompt {
                     session_id: Some(session_id),
@@ -3624,10 +4273,38 @@ mod tests {
         }
         {
             let store = Arc::new(OrbitStore::open(&path).unwrap());
-            let runtime = AgentSessionDriver::new_default_with_store(store.clone()).unwrap();
+            let mut runtime = AgentSessionDriver::new_default_with_store(store.clone()).unwrap();
             let read_model = runtime.read_model();
             assert_eq!(read_model.sessions.len(), 1);
             assert_eq!(read_model.sessions[0].turn_count, 1);
+            let session = &read_model.sessions[0];
+            assert_eq!(
+                runtime.task_turns.get(&TaskId(0)),
+                Some(&(session.id, session.turns[0].id))
+            );
+            assert_eq!(session.preferred_model, Some(model.key));
+            assert_eq!(
+                session.files,
+                vec![(file.id.clone(), "src/lib.rs".to_owned())]
+            );
+            let session_id = read_model.selected_session.unwrap();
+            runtime.remove_context(session_id, file.id).unwrap();
+            let _ = runtime.drain_events(usize::MAX);
+            runtime
+                .execute(RuntimeCommand::PreferModel {
+                    session_id,
+                    model: None,
+                })
+                .unwrap();
+            assert_eq!(
+                runtime.drain_events(usize::MAX),
+                [RuntimeEvent::SessionUpdated {
+                    session_id,
+                    mode: AgentMode::Agent,
+                }]
+            );
+            assert_eq!(store.session_files(session_id.0).unwrap(), "[]");
+            assert_eq!(store.sessions().unwrap()[0].selected_model, None);
             assert_eq!(read_model.task_queue.tasks.len(), 1);
             drop(runtime);
             Arc::try_unwrap(store).unwrap().close().unwrap();
@@ -3635,6 +4312,76 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
         let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn isolated_mcp_durable_approval_cancel_and_restart() {
+        use crate::skills_mcp::{McpCallOutcome, McpTransport, SkillTrust};
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("orbit-local-{}-{stamp}.sqlite", std::process::id()));
+        for pass in 0..2 {
+            let store = Arc::new(OrbitStore::open(&path).unwrap());
+            let mut runtime = AgentSessionDriver::new_default_with_store(store.clone()).unwrap();
+            assert_eq!(runtime.read_model().journal_entries, pass * 2);
+            let id = "local".to_owned();
+            runtime
+                .execute(RuntimeCommand::RegisterMcpServer {
+                    config: McpServerConfig {
+                        id: id.clone(),
+                        transport: McpTransport::IsolatedLocal,
+                        enabled: true,
+                        trust: SkillTrust::UntrustedFilesystem,
+                    },
+                })
+                .unwrap();
+            runtime
+                .execute(RuntimeCommand::ConnectMcpServer {
+                    id: id.clone(),
+                    explicit_approval: true,
+                })
+                .unwrap();
+            let call = |explicit_approval, cancelled| RuntimeCommand::CallLocalMcp {
+                id: id.clone(),
+                text: "synthetic".into(),
+                explicit_approval,
+                cancelled,
+                now_ms: 1,
+            };
+            assert!(runtime.execute(call(false, false)).is_err());
+            for cancelled in [true, false] {
+                let RuntimeCommandResult::LocalMcpFinished { outcome, .. } =
+                    runtime.execute(call(true, cancelled)).unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(
+                    outcome,
+                    if cancelled {
+                        McpCallOutcome::Cancelled
+                    } else {
+                        McpCallOutcome::Success("synthetic".into())
+                    }
+                );
+            }
+            let records = store.journals().unwrap();
+            assert_eq!(records.len(), (pass + 1) * 2);
+            for status in ["Cancelled", "ConfirmedSuccess"] {
+                assert_eq!(
+                    records
+                        .iter()
+                        .filter(|entry| entry.status == status && entry.durable_intent)
+                        .count(),
+                    pass + 1
+                );
+            }
+            drop(runtime);
+            Arc::try_unwrap(store).unwrap().close().unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -3910,6 +4657,9 @@ mod tests {
             AgentSessionDriver::new_default_with_store(restored_store.clone()).unwrap();
         assert_eq!(restored_runtime.read_model().journal_entries, 4);
         assert_eq!(restored_runtime.read_model().changes.len(), 3);
+        let restored = restored_runtime.read_model();
+        assert_eq!(restored.changes[2].origin, ChangeOrigin::User);
+        assert_eq!(restored.changes[2].disposition, ReviewDisposition::Accepted);
         drop(restored_runtime);
         Arc::try_unwrap(restored_store).unwrap().close().unwrap();
         let undo_operation = ToolOperation::Delete {
@@ -3950,6 +4700,9 @@ mod tests {
             RuntimeCommandResult::Changes { changes } => changes,
             _ => panic!("unexpected result"),
         };
+        assert_eq!(changes.len(), 4);
+        assert_eq!(changes[3].origin, ChangeOrigin::User);
+        assert_eq!(changes[3].disposition, ReviewDisposition::Accepted);
         assert_eq!(changes[0].disposition, ReviewDisposition::Rejected);
         drop(runtime);
         Arc::try_unwrap(store).unwrap().close().unwrap();
@@ -4129,7 +4882,7 @@ mod tests {
         runtime
             .register_provider(Box::new(TestProvider {
                 id: orbit_models::ProviderId::Groq,
-                requests: Vec::new(),
+                requests: Default::default(),
                 result: Ok(()),
             }))
             .unwrap();

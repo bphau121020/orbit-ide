@@ -1341,7 +1341,9 @@ impl Editor {
                 .child(Label::new("...").size(LabelSize::Small)),
         };
 
-        let completion = if is_refreshing || self.active_edit_prediction.is_none() {
+        let animate =
+            !cx.reduce_motion() && (is_refreshing || self.active_edit_prediction.is_none());
+        let completion = if animate {
             completion
                 .with_animation(
                     "loading-completion",

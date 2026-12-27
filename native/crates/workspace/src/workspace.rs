@@ -8,6 +8,7 @@ mod multi_workspace;
 #[cfg(test)]
 mod multi_workspace_tests;
 pub mod notifications;
+pub mod orbit_shell;
 pub mod pane;
 pub mod pane_group;
 pub mod path_list {
@@ -67,6 +68,50 @@ use gpui::{
     WindowBounds, WindowHandle, WindowId, WindowOptions, actions, canvas, point, relative, size,
     transparent_black,
 };
+
+fn constrain_restored_window_bounds(
+    bounds: WindowBounds,
+    display_uuid: Option<Uuid>,
+    cx: &App,
+) -> WindowBounds {
+    let Some(display_uuid) = display_uuid else {
+        return bounds;
+    };
+    let Some(display) = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.uuid().ok() == Some(display_uuid))
+    else {
+        return bounds;
+    };
+    let visible = display.visible_bounds();
+    let clamp = |mut bounds: Bounds<gpui::Pixels>| {
+        bounds.size = bounds.size.min(&visible.size);
+        let max_x = visible.right() - bounds.size.width;
+        let max_y = visible.bottom() - bounds.size.height;
+        bounds.origin.x = if bounds.origin.x < visible.left() {
+            visible.left()
+        } else if bounds.origin.x > max_x {
+            max_x
+        } else {
+            bounds.origin.x
+        };
+        bounds.origin.y = if bounds.origin.y < visible.top() {
+            visible.top()
+        } else if bounds.origin.y > max_y {
+            max_y
+        } else {
+            bounds.origin.y
+        };
+        bounds
+    };
+
+    match bounds {
+        WindowBounds::Windowed(bounds) => WindowBounds::Windowed(clamp(bounds)),
+        WindowBounds::Maximized(bounds) => WindowBounds::Maximized(clamp(bounds)),
+        WindowBounds::Fullscreen(bounds) => WindowBounds::Fullscreen(bounds),
+    }
+}
 pub use history_manager::*;
 use invalid_item_view::InvalidItemView;
 pub use item::{
@@ -1652,6 +1697,7 @@ struct DispatchingKeystrokes {
 /// that can be used to register a global action to be triggered from any place in the window.
 pub struct Workspace {
     weak_self: WeakEntity<Self>,
+    orbit_layout: orbit_shell::Layout,
     workspace_actions: Vec<Box<dyn Fn(Div, &Workspace, &mut Window, &mut Context<Self>) -> Div>>,
     zoomed: Option<AnyWeakView>,
     previous_dock_drag_coordinates: Option<Point<Pixels>>,
@@ -2187,6 +2233,7 @@ impl Workspace {
             dirty_items: Default::default(),
             active_call,
             database_id: workspace_id,
+            orbit_layout: orbit_shell::Layout::load(workspace_id, cx),
             app_state,
             _observe_current_user,
             _apply_leader_updates,
@@ -2399,7 +2446,9 @@ impl Workspace {
 
                     // Use the serialized workspace to construct the new window
                     let mut options = cx.update(|cx| (app_state.build_window_options)(display, cx));
-                    options.window_bounds = window_bounds;
+                    options.window_bounds = window_bounds.map(|bounds| {
+                        cx.update(|cx| constrain_restored_window_bounds(bounds, display, cx))
+                    });
                     let centered_layout = serialized_workspace
                         .as_ref()
                         .map(|w| w.centered_layout)
@@ -2729,7 +2778,7 @@ impl Workspace {
         };
 
         let kvp = db::kvp::KeyValueStore::global(cx);
-        let panel_key = panel_key.to_string();
+        let panel_key = self.orbit_layout.size_key(panel_key);
         cx.background_spawn(async move {
             let scope = kvp.scoped(dock::PANEL_SIZE_STATE_KEY);
             scope
@@ -2907,6 +2956,9 @@ impl Workspace {
         let persisted_size_state =
             self.persisted_panel_size_state(T::panel_key(), cx)
                 .or_else(|| {
+                    if !self.orbit_layout.uses_legacy_sizes() {
+                        return None;
+                    }
                     load_legacy_panel_size(T::panel_key(), dock_position, self, cx).map(|size| {
                         let state = dock::PanelSizeState {
                             size: Some(size),
@@ -10596,7 +10648,20 @@ impl Render for Workspace {
                                     }
                                 })
                             }))
-                            .children(self.render_notifications(window, cx)),
+                            .children(self.render_notifications(window, cx))
+                            .map(|body| {
+                                if orbit_shell::enabled(cx) {
+                                    h_flex()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .w_full()
+                                        .child(self.orbit_activity_bar(window, cx))
+                                        .child(body.min_w_0().h_full())
+                                        .into_any_element()
+                                } else {
+                                    body.into_any_element()
+                                }
+                            }),
                     )
                     .when(self.status_bar_visible(cx), |parent| {
                         parent.child(self.status_bar.clone())

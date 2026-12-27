@@ -526,6 +526,11 @@ fn main() {
             AppCommitSha::set_global(app_commit_sha, cx);
         }
         settings::init(cx);
+        workspace::orbit_shell::init(
+            LocalFirstPolicy::zero_cost_lock_enabled(),
+            LocalFirstPolicy::telemetry_upload_enabled(),
+            cx,
+        );
         zlog_settings::init(cx);
         zed::watch_settings_files(fs.clone(), cx);
         handle_keymap_file_changes(user_keymap_file_rx, user_keymap_watcher, cx);
@@ -2040,6 +2045,9 @@ pub(crate) async fn restore_or_create_workspace(
                             WorkspaceSettings::get_global(cx).restore_on_startup;
                         match restore_on_startup {
                             workspace::RestoreOnStartupBehavior::Launchpad => {}
+                            workspace::RestoreOnStartupBehavior::LastSession
+                            | workspace::RestoreOnStartupBehavior::LastWorkspace
+                                if workspace::orbit_shell::enabled(cx) => {}
                             _ => {
                                 Editor::new_file(workspace, &Default::default(), window, cx);
                             }
@@ -2061,6 +2069,9 @@ pub(crate) async fn restore_or_create_workspace(
                     let restore_on_startup = WorkspaceSettings::get_global(cx).restore_on_startup;
                     match restore_on_startup {
                         workspace::RestoreOnStartupBehavior::Launchpad => {}
+                        workspace::RestoreOnStartupBehavior::LastSession
+                        | workspace::RestoreOnStartupBehavior::LastWorkspace
+                            if workspace::orbit_shell::enabled(cx) => {}
                         _ => {
                             Editor::new_file(workspace, &Default::default(), window, cx);
                         }

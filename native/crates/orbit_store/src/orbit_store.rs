@@ -79,6 +79,10 @@ ALTER TABLE orbit_runtime_ownership ADD COLUMN generation INTEGER NOT NULL DEFAU
 UPDATE orbit_runtime_ownership SET generation = 1 WHERE generation = 0;
 UPDATE orbit_store_meta SET value = '3' WHERE key = 'schema_version';
 "#,
+    r#"
+ALTER TABLE orbit_sessions ADD COLUMN file_references_json TEXT NOT NULL DEFAULT '[]';
+UPDATE orbit_store_meta SET value = '4' WHERE key = 'schema_version';
+"#,
 ];
 
 const _MIGRATION_V2: &str = r#"
@@ -394,7 +398,6 @@ struct OwnershipGuard;
 impl Drop for OwnershipGuard {
     fn drop(&mut self) {
         unsafe {
-            let _ = ReleaseMutex(self.handle);
             let _ = CloseHandle(self.handle);
         }
     }
@@ -503,7 +506,15 @@ impl OrbitStore {
     }
 
     pub fn save_task(&self, record: TaskRecord) -> Result<(), StoreError> {
-        let title = bounded_text(&record.title, "task title")?;
+        self.save_task_with_turn(record, None)
+    }
+
+    pub fn save_task_with_turn(
+        &self,
+        record: TaskRecord,
+        turn: Option<u64>,
+    ) -> Result<(), StoreError> {
+        let title = redact_sensitive(&bounded_text(&record.title, "task title")?);
         let instructions =
             redact_sensitive(&bounded_text(&record.instructions, "task instructions")?);
         validate_text(&record.project_id, "project id")?;
@@ -514,7 +525,12 @@ impl OrbitStore {
             let mut statement = connection.exec_bound("INSERT INTO orbit_tasks(task_id, session_id, project_id, title, instructions, state, queue_order, dependencies_json, unresolved_outcome, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0) ON CONFLICT(task_id) DO UPDATE SET session_id = excluded.session_id, project_id = excluded.project_id, title = excluded.title, instructions = excluded.instructions, state = excluded.state, queue_order = excluded.queue_order, dependencies_json = excluded.dependencies_json")?;
             statement((record.task_id, record.session_id, record.project_id, title, instructions, record.state, record.queue_order, dependencies))?;
             let mut update = connection.exec_bound("UPDATE orbit_tasks SET unresolved_outcome = ?, created_at_ms = ?, updated_at_ms = ? WHERE task_id = ?")?;
-            update((record.unresolved_outcome, record.created_at_ms, record.updated_at_ms, record.task_id))
+            update((record.unresolved_outcome, record.created_at_ms, record.updated_at_ms, record.task_id))?;
+            if let Some(turn)=turn {
+                let mut insert=connection.exec_bound("INSERT INTO orbit_store_meta(key, value) VALUES (?, ?)")?;
+                insert((format!("task-turn:{}",record.task_id),turn.to_string()))?;
+            }
+            Ok(())
         })
     }
 
@@ -550,8 +566,10 @@ impl OrbitStore {
         validate_text(&record.provider, "request provider")?;
         validate_text(&record.model, "request model")?;
         validate_text(&record.lifecycle, "request lifecycle")?;
-        let partial_response =
-            bounded_text_allow_empty(&record.partial_response, "partial response")?;
+        let partial_response = redact_sensitive(&bounded_text_allow_empty(
+            &record.partial_response,
+            "partial response",
+        )?);
         self.write(move |connection| {
             let mut statement = connection.exec_bound("INSERT INTO orbit_requests(request_id, session_id, turn_id, task_id, attempt_id, network_attempt_id, provider, model, lifecycle, dispatch_authorized, quota_reservation_id, partial_response, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Started', 0, 0, '', 0) ON CONFLICT(request_id) DO UPDATE SET provider = excluded.provider, model = excluded.model")?;
             statement((record.request_id, record.session_id, record.turn_id, record.task_id, record.attempt_id, record.network_attempt_id, record.provider, record.model))?;
@@ -571,8 +589,10 @@ impl OrbitStore {
         validate_text(&request.lifecycle, "request lifecycle")?;
         validate_text(&network.state, "network state")?;
         validate_text(&reservation.state, "reservation state")?;
-        let partial_response =
-            bounded_text_allow_empty(&request.partial_response, "partial response")?;
+        let partial_response = redact_sensitive(&bounded_text_allow_empty(
+            &request.partial_response,
+            "partial response",
+        )?);
         self.write(move |connection| {
             let mut request_insert = connection.exec_bound("INSERT INTO orbit_requests(request_id, session_id, turn_id, task_id, attempt_id, network_attempt_id, provider, model, lifecycle, dispatch_authorized, quota_reservation_id, partial_response, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, 0, '', 0)")?;
             request_insert((request.request_id, request.session_id, request.turn_id, request.task_id, request.attempt_id, request.network_attempt_id, request.provider, request.model))?;
@@ -701,8 +721,10 @@ impl OrbitStore {
 
     pub fn save_request_lifecycle(&self, record: RequestLifecycleRecord) -> Result<(), StoreError> {
         validate_text(&record.lifecycle, "request lifecycle")?;
-        let partial_response =
-            bounded_text_allow_empty(&record.partial_response, "partial response")?;
+        let partial_response = redact_sensitive(&bounded_text_allow_empty(
+            &record.partial_response,
+            "partial response",
+        )?);
         self.write(move |connection| {
             let mut statement = connection.exec_bound("INSERT OR IGNORE INTO orbit_request_lifecycle(request_id, sequence, lifecycle, partial_response, observed_at_ms) VALUES (?, ?, ?, ?, ?)")?;
             statement((record.request_id, record.sequence, record.lifecycle, partial_response, record.observed_at_ms))
@@ -717,7 +739,10 @@ impl OrbitStore {
         updated_at_ms: u64,
     ) -> Result<(), StoreError> {
         validate_text(&lifecycle, "request lifecycle")?;
-        let partial_response = bounded_text_allow_empty(&partial_response, "partial response")?;
+        let partial_response = redact_sensitive(&bounded_text_allow_empty(
+            &partial_response,
+            "partial response",
+        )?);
         self.write(move |connection| {
             let mut statement = connection.exec_bound(
                 "UPDATE orbit_requests SET lifecycle = ?, partial_response = ?, updated_at_ms = ? WHERE request_id = ?",
@@ -908,7 +933,7 @@ impl OrbitStore {
                 "runtime owner is already active".to_owned(),
             ));
         }
-        let guard = acquire_ownership_guard(&owner_id)?;
+        let guard = acquire_ownership_guard(&self.path)?;
         let database_owner_id = owner_id.clone();
         let generation = self.write_value(move |connection| {
             let mut query = connection.select_bound::<String, (u64, u64, Option<u64>)>(
@@ -1030,6 +1055,58 @@ impl OrbitStore {
                     .collect()
             })
             .map_err(database_error)
+    }
+
+    pub fn task_turns(&self) -> Result<Vec<(u64, u64)>, StoreError> {
+        let mut query = self
+            .connection
+            .select::<(String, String)>(
+                "SELECT substr(key,11),value FROM orbit_store_meta WHERE key LIKE 'task-turn:%'",
+            )
+            .map_err(database_error)?;
+        query()
+            .map_err(database_error)?
+            .into_iter()
+            .map(|(task, turn)| {
+                let invalid = |_| StoreError::Corrupt("invalid task-turn binding".into());
+                Ok((
+                    task.parse().map_err(invalid)?,
+                    turn.parse().map_err(invalid)?,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn session_files(&self, id: u64) -> Result<String, StoreError> {
+        let mut query = self
+            .connection
+            .select_bound::<u64, String>(
+                "SELECT file_references_json FROM orbit_sessions WHERE session_id = ?",
+            )
+            .map_err(database_error)?;
+        query(id)
+            .map_err(database_error)?
+            .pop()
+            .ok_or_else(|| StoreError::Corrupt("missing session".to_owned()))
+    }
+
+    pub fn save_session_files(&self, id: u64, files: String) -> Result<(), StoreError> {
+        self.write(move |connection| {
+            let mut update = connection.exec_bound(
+                "UPDATE orbit_sessions SET file_references_json = ? WHERE session_id = ?",
+            )?;
+            update((files, id))
+        })
+    }
+
+    pub fn save_session_model(&self, id: u64, model: Option<String>) -> Result<(), StoreError> {
+        validate_optional_text(model.as_deref(), "selected model")?;
+        self.write(move |connection| {
+            let mut update = connection.exec_bound(
+                "UPDATE orbit_sessions SET selected_model = NULLIF(?, '') WHERE session_id = ?",
+            )?;
+            update((model.unwrap_or_default(), id))
+        })
     }
 
     pub fn sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
@@ -1184,21 +1261,27 @@ fn bounded_text_allow_empty(value: &str, field: &'static str) -> Result<String, 
 }
 
 fn redact_sensitive(value: &str) -> String {
-    value
-        .split_whitespace()
-        .map(|token| {
-            if token.starts_with("sk-")
+    let mut output = String::with_capacity(value.len());
+    let mut bearer = false;
+    for part in value.split_inclusive(char::is_whitespace) {
+        let token = part.trim_end();
+        if !token.is_empty() {
+            let header = token.eq_ignore_ascii_case("bearer");
+            if bearer
+                || header
+                || token.starts_with("sk-")
                 || token.starts_with("gsk_")
                 || token.starts_with("or-")
-                || token.eq_ignore_ascii_case("bearer")
             {
-                "[REDACTED]"
+                output.push_str("[REDACTED]");
             } else {
-                token
+                output.push_str(token);
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+            bearer = header;
+        }
+        output.push_str(&part[token.len()..]);
+    }
+    output
 }
 
 fn database_error(error: anyhow::Error) -> StoreError {
@@ -1206,14 +1289,38 @@ fn database_error(error: anyhow::Error) -> StoreError {
 }
 
 #[cfg(target_os = "windows")]
-fn acquire_ownership_guard(owner_id: &str) -> Result<OwnershipGuard, StoreError> {
+fn acquire_ownership_guard(path: &Path) -> Result<OwnershipGuard, StoreError> {
+    use std::os::windows::io::AsRawHandle;
+    const FILE_ID_INFO_CLASS: i32 = 18;
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileIdInfo {
+        volume: u64,
+        identifier: [u8; 16],
+    }
+    let file = fs::File::open(path).map_err(|error| StoreError::Io(error.to_string()))?;
+    let mut info = FileIdInfo::default();
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FILE_ID_INFO_CLASS,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FileIdInfo>() as u32,
+        )
+    } == 0
+    {
+        return Err(StoreError::Ownership(
+            "database identity unavailable".into(),
+        ));
+    }
     const ERROR_ALREADY_EXISTS: u32 = 183;
-    const WAIT_OBJECT_0: u32 = 0;
-    const WAIT_ABANDONED: u32 = 0x80;
-    const WAIT_TIMEOUT: u32 = 0x102;
-    let name = format!("Local\\OrbitIDE-Runtime-{owner_id}");
+    let name = format!(
+        "Global\\OrbitIDE-Runtime-{:016x}-{:032x}",
+        info.volume,
+        u128::from_le_bytes(info.identifier)
+    );
     let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let handle = unsafe { CreateMutexW(std::ptr::null(), 1, name.as_ptr()) };
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if handle.is_null() {
         return Err(StoreError::Ownership(
             "runtime mutex creation failed".to_owned(),
@@ -1221,23 +1328,12 @@ fn acquire_ownership_guard(owner_id: &str) -> Result<OwnershipGuard, StoreError>
     }
     let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     if already_exists {
-        let result = unsafe { WaitForSingleObject(handle, 0) };
-        if result == WAIT_TIMEOUT {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return Err(StoreError::Ownership(
-                "runtime owner is already active".to_owned(),
-            ));
+        unsafe {
+            let _ = CloseHandle(handle);
         }
-        if result != WAIT_OBJECT_0 && result != WAIT_ABANDONED {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return Err(StoreError::Ownership(
-                "runtime mutex state could not be proven".to_owned(),
-            ));
-        }
+        return Err(StoreError::Ownership(
+            "runtime owner is already active".to_owned(),
+        ));
     }
     Ok(OwnershipGuard { handle })
 }
@@ -1250,13 +1346,17 @@ unsafe extern "system" {
         name: *const u16,
     ) -> *mut std::ffi::c_void;
     fn GetLastError() -> u32;
-    fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
-    fn ReleaseMutex(handle: *mut std::ffi::c_void) -> i32;
+    fn GetFileInformationByHandleEx(
+        handle: *mut std::ffi::c_void,
+        class: i32,
+        info: *mut std::ffi::c_void,
+        size: u32,
+    ) -> i32;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
 }
 
 #[cfg(not(target_os = "windows"))]
-fn acquire_ownership_guard(_owner_id: &str) -> Result<OwnershipGuard, StoreError> {
+fn acquire_ownership_guard(_path: &Path) -> Result<OwnershipGuard, StoreError> {
     Err(StoreError::Ownership(
         "runtime process ownership requires a supported OS mutex".to_owned(),
     ))
@@ -1282,11 +1382,58 @@ mod tests {
     }
 
     #[test]
+    fn redaction_preserves_layout_and_masks_bearer_values() {
+        assert_eq!(
+            redact_sensitive("  one\r\n\ttwo   three\n"),
+            "  one\r\n\ttwo   three\n"
+        );
+        assert_eq!(
+            redact_sensitive("Bearer  synthetic\n\tsk-demo "),
+            "[REDACTED]  [REDACTED]\n\t[REDACTED] "
+        );
+    }
+
+    #[test]
+    fn version_three_session_survives_migration_and_reopening() {
+        struct VersionThree;
+        impl Domain for VersionThree {
+            const NAME: &str = OrbitStoreDomain::NAME;
+            const MIGRATIONS: &[&str] = &[MIGRATIONS[0], MIGRATIONS[1], MIGRATIONS[2]];
+        }
+        let path = temp_path("migration");
+        {
+            let connection = block_on(
+                ThreadSafeConnection::builder::<VersionThree>(path.to_str().unwrap(), true)
+                    .with_db_initialization_query(DB_INITIALIZE)
+                    .with_connection_initialize_query(CONNECTION_INITIALIZE)
+                    .build(),
+            )
+            .unwrap();
+            block_on(connection.write(|db| db.exec("INSERT INTO orbit_sessions(session_id,mode,selected_model,created_at_ms,updated_at_ms) VALUES(17,'Agent','groq/model',1,2)")?())).unwrap();
+        }
+        {
+            let store = OrbitStore::open(&path).unwrap();
+            assert_eq!(store.schema_version().unwrap(), 4);
+            assert_eq!(store.session_files(17).unwrap(), "[]");
+            assert_eq!(
+                store.sessions().unwrap()[0].selected_model.as_deref(),
+                Some("groq/model")
+            );
+            store
+                .save_session_files(17, r#"["src/lib.rs"]"#.into())
+                .unwrap();
+        }
+        let reopened = OrbitStore::open(&path).unwrap();
+        assert_eq!(reopened.session_files(17).unwrap(), r#"["src/lib.rs"]"#);
+        reopened.integrity_check().unwrap();
+    }
+
+    #[test]
     fn sessions_tasks_journal_and_quota_survive_close_and_reopen() {
         let path = temp_path("roundtrip");
         {
             let store = OrbitStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 3);
+            assert_eq!(store.schema_version().unwrap(), 4);
             store
                 .save_session(SessionRecord {
                     session_id: 1,
@@ -1296,6 +1443,13 @@ mod tests {
                     created_at_ms: 1,
                     updated_at_ms: 2,
                 })
+                .unwrap();
+            assert_eq!(store.session_files(1).unwrap(), "[]");
+            store
+                .save_session_files(1, r#"["src/lib.rs"]"#.to_owned())
+                .unwrap();
+            store
+                .save_session_model(1, Some("groq:model".to_owned()))
                 .unwrap();
             store
                 .save_turn(TurnRecord {
@@ -1313,7 +1467,7 @@ mod tests {
                     task_id: 7,
                     session_id: Some(1),
                     project_id: "project".to_owned(),
-                    title: "task".to_owned(),
+                    title: "task gsk_synthetic".to_owned(),
                     instructions: "do it".to_owned(),
                     state: "Running".to_owned(),
                     queue_order: 1,
@@ -1350,7 +1504,13 @@ mod tests {
         }
         let reopened = OrbitStore::open(&path).unwrap();
         assert_eq!(reopened.sessions().unwrap().len(), 1);
+        assert_eq!(reopened.session_files(1).unwrap(), r#"["src/lib.rs"]"#);
+        assert_eq!(
+            reopened.sessions().unwrap()[0].selected_model.as_deref(),
+            Some("groq:model")
+        );
         let tasks = reopened.tasks().unwrap();
+        assert_eq!(tasks[0].title, "task [REDACTED]");
         assert_eq!(tasks[0].unresolved_outcome, true);
         assert_eq!(tasks[0].dependencies, vec![2]);
         reopened.integrity_check().unwrap();

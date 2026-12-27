@@ -107,11 +107,15 @@ pub fn init(cx: &mut App) {
         with_active_or_new_workspace(cx, |workspace, window, cx| {
             workspace
                 .with_local_workspace(window, cx, |workspace, window, cx| {
-                    let existing = workspace
-                        .active_pane()
-                        .read(cx)
-                        .items()
-                        .find_map(|item| item.downcast::<WelcomePage>());
+                    let existing = if workspace::orbit_shell::enabled(cx) {
+                        workspace.item_of_type::<WelcomePage>(cx)
+                    } else {
+                        workspace
+                            .active_pane()
+                            .read(cx)
+                            .items()
+                            .find_map(|item| item.downcast::<WelcomePage>())
+                    };
 
                     if let Some(existing) = existing {
                         workspace.activate_item(&existing, true, true, window, cx);
@@ -187,7 +191,11 @@ pub fn show_onboarding_view(app_state: Arc<AppState>, cx: &mut App) -> Task<anyh
         app_state,
         cx,
         |workspace, window, cx| {
-            {
+            if workspace::orbit_shell::enabled(cx) {
+                let page = cx.new(|cx| WelcomePage::new(workspace.weak_handle(), true, window, cx));
+                workspace.add_item_to_center(Box::new(page.clone()), window, cx);
+                window.focus(&page.focus_handle(cx), cx);
+            } else {
                 workspace.toggle_dock(DockPosition::Left, window, cx);
                 let onboarding_page = Onboarding::new(workspace, cx);
                 workspace.add_item_to_center(Box::new(onboarding_page.clone()), window, cx);

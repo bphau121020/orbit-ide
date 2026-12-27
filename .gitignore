@@ -1,5 +1,6 @@
 # Rust build artifacts
 **/target/
+artifacts/
 
 # Local reconstruction staging and preservation material
 .tmp/

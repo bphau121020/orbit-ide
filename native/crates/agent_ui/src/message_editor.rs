@@ -1963,6 +1963,57 @@ impl MessageEditor {
         self.editor.read(cx).text(cx)
     }
 
+    pub(crate) fn orbit_prompt(
+        &self,
+        project: &Project,
+        cx: &App,
+    ) -> Result<(String, Vec<ProjectPath>)> {
+        let mentions = self.mention_set.read(cx);
+        if mentions.is_empty() {
+            return Ok((self.text(cx), Vec::new()));
+        }
+        let editor = self.editor.read(cx);
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let creases = editor.display_map.read(cx).crease_snapshot();
+        let mut unresolved = mentions.creases();
+        let mut prompt = String::new();
+        let mut files = Vec::new();
+        let mut cursor = MultiBufferOffset(0);
+        for (id, range) in creases.crease_items_with_offsets(&snapshot) {
+            let Some(uri) = mentions.mention_uri_for_crease(&id) else {
+                continue;
+            };
+            unresolved.remove(&id);
+            let MentionUri::File { abs_path } = uri else {
+                return Err(anyhow!(
+                    "Orbit accepts workspace file mentions only. Remove other attachments to continue."
+                ));
+            };
+            let path = project
+                .find_project_path(&abs_path, cx)
+                .ok_or_else(|| anyhow!("A mentioned file is outside the workspace."))?;
+            let start = range.start.to_offset(&snapshot);
+            let end = range.end.to_offset(&snapshot);
+            if start < cursor || end <= start {
+                return Err(anyhow!("Reinsert the overlapping file mentions."));
+            }
+            prompt.extend(snapshot.text_for_range(cursor..start));
+            prompt.push('@');
+            prompt.push_str(path.path.as_unix_str());
+            if !files.contains(&path) {
+                files.push(path);
+            }
+            cursor = end;
+        }
+        if !unresolved.is_empty() {
+            return Err(anyhow!(
+                "File mentions are not ready. Reinsert the file to continue."
+            ));
+        }
+        prompt.extend(snapshot.text_for_range(cursor..snapshot.len()));
+        Ok((prompt, files))
+    }
+
     pub fn set_cursor_offset(
         &mut self,
         offset: usize,
@@ -3691,9 +3742,20 @@ mod tests {
             project.register_buffer_with_language_servers(&buffer, cx)
         });
 
+        project.update(&mut cx, |project, cx| {
+            project.restart_language_servers_for_buffers(
+                vec![buffer.clone()],
+                Default::default(),
+                cx,
+            );
+        });
         cx.run_until_parked();
 
-        let fake_language_server = fake_language_servers.next().await.unwrap();
+        let fake_language_server = fake_language_servers
+            .next()
+            .now_or_never()
+            .flatten()
+            .expect("explicit fake LSP startup");
         fake_language_server.set_request_handler::<lsp::WorkspaceSymbolRequest, _, _>(
             move |_, _| async move {
                 Ok(Some(lsp::WorkspaceSymbolResponse::Flat(vec![
@@ -5301,6 +5363,41 @@ mod tests {
 
         editor.update(&mut cx, |editor, cx| {
             assert!(editor.text(cx).contains("[@f](file:///test.txt)"));
+        });
+    }
+
+    #[gpui::test]
+    async fn test_orbit_prompt_uses_relative_file_references(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (message_editor, _, mut cx) = setup_paste_test_message_editor(
+            json!({"src": {"file.txt": "private file contents"}}),
+            cx,
+        )
+        .await;
+        paste_external_paths(
+            &message_editor,
+            vec![PathBuf::from(path!("/project/src/file.txt"))],
+            &mut cx,
+        );
+        message_editor.update(&mut cx, |editor, cx| {
+            let workspace = editor.workspace.upgrade().unwrap();
+            let project = workspace.read(cx).project().read(cx);
+            let (prompt, files) = editor.orbit_prompt(project, cx).unwrap();
+            assert_eq!(prompt.trim(), "@src/file.txt");
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].path.as_unix_str(), "src/file.txt");
+        });
+        paste_external_paths(
+            &message_editor,
+            vec![PathBuf::from(path!("/project/src"))],
+            &mut cx,
+        );
+        message_editor.update(&mut cx, |editor, cx| {
+            let workspace = editor.workspace.upgrade().unwrap();
+            let project = workspace.read(cx).project().read(cx);
+            let before = editor.text(cx);
+            assert!(editor.orbit_prompt(project, cx).is_err());
+            assert_eq!(editor.text(cx), before);
         });
     }
 

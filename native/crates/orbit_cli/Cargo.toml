@@ -12,6 +12,10 @@ orbit_agent.workspace = true
 orbit_core.workspace = true
 orbit_store.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+paths.workspace = true
+release_channel.workspace = true
+
 [[bin]]
 name = "orbit"
 path = "src/main.rs"

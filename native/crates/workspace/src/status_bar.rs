@@ -149,7 +149,13 @@ impl Render for StatusBar {
             .w_full()
             .justify_between()
             .gap(DynamicSpacing::Base08.rems(cx))
-            .p(DynamicSpacing::Base04.rems(cx))
+            .map(|bar| {
+                if crate::orbit_shell::enabled(cx) {
+                    bar.min_h(px(26.)).flex_shrink_0().px_1()
+                } else {
+                    bar.p(DynamicSpacing::Base04.rems(cx))
+                }
+            })
             .bg(cx.theme().colors().status_bar_background)
             .map(|el| match window.window_decorations() {
                 Decorations::Server => el,
@@ -181,6 +187,11 @@ impl Render for StatusBar {
                     .border_color(cx.theme().colors().status_bar_background),
             })
             .child(self.render_left_tools(&sidebar, cx))
+            .children(crate::orbit_shell::status(
+                self.multi_workspace.as_ref(),
+                window,
+                cx,
+            ))
             .child(self.render_right_tools(&sidebar, cx))
     }
 }

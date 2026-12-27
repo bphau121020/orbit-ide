@@ -91,6 +91,10 @@ pub struct DomainCoordinator {
 }
 
 impl DomainCoordinator {
+    pub(crate) fn observe_network_attempt(&mut self, id: u64) {
+        self.next_network_attempt = self.next_network_attempt.max(id);
+    }
+
     pub fn new(
         task_capacity: usize,
         attempt_history_capacity: usize,

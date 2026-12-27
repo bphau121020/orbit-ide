@@ -12565,9 +12565,11 @@ dependencies = [
  "orbit_models",
  "orbit_store",
  "orbit_tasks",
+ "reqwest_client",
  "serde_json",
  "sha2 0.10.9",
  "smol",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -12579,6 +12581,8 @@ dependencies = [
  "orbit_agent",
  "orbit_core",
  "orbit_store",
+ "paths",
+ "release_channel",
 ]
 
 [[package]]

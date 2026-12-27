@@ -402,6 +402,24 @@ Generated verification artifacts are limited to the two Rust editor screenshots 
 
 - No new dependency or Cargo manifest change in this review fix pass; existing workspace `sha2`/`smol` edges remain, and Cargo.lock hash is unchanged.
 - Existing Orbit source remains mixed tracked/untracked from the prior reconstruction; no unrelated files were reset, deleted or overwritten.
+
+## CONTINUOUS PRODUCT DEVELOPMENT HANDOFF — FINAL SOURCE CHECKPOINT — 2026-12-19
+
+- `native/crates/agent_ui/src/agent_diff.rs` contains the scoped T03/T06 deterministic fixture event path and reloads the open project buffer only after successful review outcomes; conflict/failed outcomes remain fail-closed.
+- `native/crates/agent_ui/src/orbit_management.rs` contains stable Review-page and changed-file debug selectors; the final Clippy cleanup removes only redundant `String::into()` conversions.
+- `native/crates/orbit_agent/src/runtime.rs` remains part of the prior uncommitted Orbit runtime work; no new dependency or manifest change was introduced in the final verification pass.
+- `native/Cargo.lock` is unchanged, SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; generated `native/target/.rustc_info.json` was restored after verification.
+
+## ORBIT-FINAL-SPRINT — M02 SOURCE CHECKPOINT — 2026-12-19
+
+- `native/crates/agent_ui/src/agent_panel.rs` now owns the scoped `OrbitConversationView` native surface, reusing `MessageEditor`, `GpuiRuntimeClient`, existing mode controls and the existing event subscription.
+- `native/crates/orbit_agent/src/runtime.rs` and `orbit_agent.rs` expose durable `AgentTurnReadModel` prompt/response entries through `AgentSessionReadModel`; no persistence engine or event bus was added.
+- `native/target/.rustc_info.json` is generated metadata and was restored after Cargo verification; no generated target file belongs to this checkpoint.
+
+## ORBIT-FINAL-SPRINT — T09 SOURCE CHECKPOINT — 2026-12-19
+
+- `native/crates/agent_ui/src/agent_diff.rs` now enforces a production dirty-`MultiBuffer` fail-closed guard before review runtime dispatch and tests the real Reject Button path with an unsaved RHS edit.
+- No new dependency, manifest or lockfile change; the previous `NativeBufferBridge` scheduler experiment remains reverted.
 # ORBIT-PRE-RELEASE-002 - 2026-12-16
 
 - Scoped source hashes: `native/crates/orbit_agent/src/worker.rs` `5a7f1d16863e9b74ac2a7e7afbde2f3f4ebd55e78f51ba7e563de2cddfc781b7`; `native/crates/orbit_cli/src/main.rs` `1b967174b3deef4ed9fa51d4634c11256aa9b55106d15d90c545cc351febcdf8`; `native/crates/agent_ui/src/agent_panel.rs` `71bb442a09508d228d4ca46ba2362e8bc6c0e528761d14a353f49fdaf1c67b9c`.
@@ -430,5 +448,19 @@ Generated verification artifacts are limited to the two Rust editor screenshots 
 
 - Source hashes: `native/crates/agent_ui/src/agent_panel.rs` `df704a555672fec8712843dff5cc0e18615504847b526150e7e74e4facd9169b`; `native/crates/orbit_agent/src/worker.rs` `5a7f1d16863e9b74ac2a7e7afbde2f3f4ebd55e78f51ba7e563de2cddfc781b7`; `native/crates/orbit_cli/src/main.rs` `c55e63c7bbbf6dbf4a77ebb203449e77acc1f73a2f32bc7863edd39d4e52251d`; `native/crates/windows_resources/src/windows_resources.rs` `7442f3ae299909676fb984d8746e9ff4741ad7465a85d839f4a3bd5a8022c01d`.
 - Final debug artifact: `native/target/debug/orbit.exe`, 483,960,320 bytes, SHA-256 `52c1891b0833092ad726d018b8dd54155b969633a7cd6ac7452556eb7a5a84c7`, PE `Orbit Dev`.
+
+## NATIVE-REVIEW-CLOSURE-001 FINAL ACCEPTANCE — 2026-12-18
+
+- Changed source: `native/crates/agent_ui/src/agent_diff.rs` now drives the existing review Button controls through mouse-move plus click in the deterministic GPUI fixture and verifies disk/restart/conflict outcomes; no new mutation fixture or review backend was introduced.
+- Changed source: `native/crates/orbit_agent/src/runtime.rs::undo_change` persists the `Rejected` disposition after a successful rollback, closing the restart persistence defect found by the event-driven fixture.
+- Native artifact: `native/target/debug/orbit.exe`, 484,429,312 bytes, SHA-256 `14d13cc45f8e4e1c1ec586602206be4f359618ad778d85c6fa5b77be663140ba`, PE Amd64/LargeAddressAware/WindowsCui, file/product version `1.31.0`.
+- `native/Cargo.lock` remains SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; no manifest/dependency change. Remaining T09/native executable Review evidence is verification debt, not missing production dirty-buffer guard.
 - Cargo.lock remains `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; comparison with historical `9b6a265521ca68d93c46ab5b05ea907129fd44df7ca78c8616939f6cd6c4ebeb` shows the authorized internal Orbit workspace package/dependency edges (`orbit_agent`, `orbit_core`, `orbit_models`, `orbit_store`, `orbit_tasks`, `orbit_cli`) and no external version/checksum change.
+
+## ORBIT-FINAL-SPRINT — BUILD CONTEXT CHECKPOINT — 2026-12-19
+
+- Native source remains buildable with the existing pinned configuration when invoked from `native/`: debug `zed --bin orbit` passed offline/locked with Rust 1.100.0 MSVC and `-j 1`.
+- The prior linker mismatch was an invocation-context issue (`native/.cargo/config.toml` omitted from a root-directory command), not a source or dependency modification. No source inventory item, manifest, lockfile or build policy was changed to address it.
+
+- Final sprint changes cover orbit_agent, orbit_store, orbit_cli and agent_ui. Cargo.lock adds only existing paths and release_channel workspace edges for CLI Windows profile parity. The disposable provider transport is debug-only.
 

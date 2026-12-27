@@ -1,5 +1,29 @@
 # BUILD_VERIFICATION_QUEUE — ARCH-001
 
+## Windows release preparation — HOME_MODE
+
+Static local audit only. Packaging BLOCKED. Release compilation, notice generation, installer, signing and runtime verification NOT_RUN. Paths below are relative to native/. Keep the acceptance gate below in force.
+
+### Release inputs
+
+- rust-toolchain.toml pins 1.100.0. crates/zed/RELEASE_CHANNEL selects stable. crates/zed/Cargo.toml declares version 1.31.0, package zed, default GUI binary orbit. Cargo.lock SHA-256 at inspection was c9a8359fd6074095929d67708e6e933844546fedaae10221998df6f8a6ef5b4c.
+- Cargo.toml:1176–1188 sets limited debug information, thin LTO and one codegen unit with 16 for zed. The Windows script adds .cargo/bundle-config.toml, setting opt-level z, wildcard package optimization 3 and one codegen unit for zed. Record this override in release evidence. Exclude release-fast.
+- Before any authorized build, close or explicitly accept the outstanding tests below. Confirm the approved Orbit version, source revision and dirty diff, lock hash, MSVC target (x86_64-pc-windows-msvc or aarch64-pc-windows-msvc), SDK and Inno Setup 6. Set ZED_WORKSPACE to the absolute native root, RELEASE_VERSION to the approved version and verify ZED_RELEASE_CHANNEL matches stable. Require locked dependencies and a fresh isolated staging directory.
+
+### Windows packaging blockers
+
+1. script/bundle-windows.ps1:116–135 expects zed.exe while the GUI emits orbit.exe. A reused target could supply stale Zed binaries. Select package zed and binary orbit explicitly, stage that exact target output as Orbit.exe and verify its hash. crates/orbit_cli/Cargo.toml:20 also emits orbit.exe. Keep its target directory separate and exclude it until CLI approval. The upstream package cli becomes bin/zed.exe alongside bin/zed at lines 235–239. Decide which launcher to ship and align its GUI lookup, shell wrapper and PATH entries.
+2. Replace the upstream stable AppId, Zed executable and setup names, registry values, shell integration and AppUserModelID in script/bundle-windows.ps1:258 onward. Match the mutex to app_identifier() plus -Instance-Mutex in crates/zed/src/zed/windows_only_instance.rs:36. Review app-icon.ico and replace the ZedIndustries.Zed identity and publisher in crates/explorer_command_injector/AppxManifest.xml before enabling Explorer integration. Verify coexistence with Zed in an isolated installation test.
+3. Reconcile crates/zed/resources/windows/zed.iss:68–78 against a hashed staging inventory. Include GUI, bin launchers, tools/auto_update_helper.exe, stable Explorer DLL and AppX, conpty.dll and OpenConsole.exe (x64 and arm64 for x86_64, arm64 for aarch64). Track the remote_server archive separately. Verify provenance, hashes and notices for the ConPTY 1.25.260710002-preview package before use.
+4. Do not invoke the upstream wrapper as a preflight. Lines 376–390 include target preparation, license generation, builds, signing logic, ConPTY download and conditional CI upload. Keep downloads, signing, upload and installation disabled pending separate authorization.
+
+### License notice gate
+
+- Both Orbit GUI and CLI manifests declare GPL-3.0-or-later. LICENSE-GPL, LICENSE-APACHE, assets/themes/LICENSES (13,379 bytes), assets/icons/LICENSES (896 bytes), script/licenses/zed-licenses.toml and script/licenses/template.md.hbs are present. assets/licenses.md was absent. OpenLicenses reads that bundled asset in crates/zed/src/zed.rs:234–238. The installer file list has no explicit standalone license entries.
+- Before compiling, prepare notices in a disposable staging copy. script/generate-licenses.ps1:4–39 can install cargo-about 0.8.2 and truncate the output. It writes theme and icon text before passing the same output path to cargo-about. It adds --fail only when ALLOW_MISSING_LICENSES is truthy. Do not assume the earlier sections survive.
+- With approved local tooling, generate the code section separately from native/ using cargo about generate --fail -c script/licenses/zed-licenses.toml script/licenses/template.md.hbs -o <fresh-code-notices-file>. Require exit zero and a nonempty result. Apply the script’s entity replacements to that section. Combine the complete theme, icon and code texts into staged assets/licenses.md. Check all three sections against their inputs, reconcile shipped dependencies and external binaries, and include both root license texts and applicable third-party notices in the package inventory.
+- After authorization, verify OpenLicenses in the packaged GUI, compare installed notices with staged hashes and record missing attributions as blockers. No license completeness claim follows from file presence.
+
 ## ORBIT-PRE-RELEASE-001 — 2026-12-14
 
 - Development build gate passed with `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit`; preserve `native/target` cache and do not repeat this full debug build without a root cause.
@@ -507,3 +531,83 @@ Hàng đợi kiểm thử build và runtime để Product Owner chạy batch t�
 - CLI performance baseline: correct `orbit_cli` artifact measured help 55.42 ms, status 184.29 ms, ask 125.81 ms under disposable profile. Streaming/context/database/cancellation/worker-shutdown latency remains unmeasured.
 - Next queue: native diff/review artifact and conflict UI, structured diagnostics/navigation, full CLI lifecycle/command acceptance, approved MCP fixture transport, root-cause diagnosis of the GPUI hang, then final QA review.
 
+## NATIVE-REVIEW-CLOSURE-001 FINAL ACCEPTANCE — 2026-12-18
+
+- Debug build command: `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit`; exit `0`. Artifact `native/target/debug/orbit.exe`, 484,429,312 bytes, SHA-256 `14d13cc45f8e4e1c1ec586602206be4f359618ad778d85c6fa5b77be663140ba`, PE `Amd64`, `LargeAddressAware`, `WindowsCui`, version `1.31.0`.
+- Newly verified: Orbit regression `169/169`, native review fixture `1/1`, affected check, fmt, Clippy `-D warnings`, diff-check. Disposable native launch reached Restricted Mode and closed gracefully.
+- Keep `NATIVE_REVIEW_PARTIAL`: T09 dirty-buffer Review acceptance, clean native Reject, management file navigation and Review Changes interaction in the running executable remain open. Do not release/package/sign or promote startup smoke to review acceptance.
+- Next owner action: execute the minimal disposable-profile native Review acceptance with genuine fixture records, including one unsaved-buffer Reject/Undo attempt; preserve Restricted Mode and do not use the normal profile.
+
+## NATIVE-REVIEW-CLOSURE-001 REMAINING GATES — 2026-12-18
+
+- Stop point: T09 is `BLOCKED_BY_OWNER_ASSISTANCE`; no additional build or regression run is authorized while the genuine fixture profile/runtime handoff is unavailable.
+- T03 and T06 remain dependency-gated. Do not treat `D:\orbit-native-review-closure-001-profile` as review evidence; it contains only the prior startup smoke profile.
+- Owner handoff uses the existing debug artifact and must set `ORBIT_REQUIRE_DISPOSABLE_PROFILE=1`, `ORBIT_PROFILE_MODE=disposable`, explicit `ORBIT_PROFILE`, `--user-data-dir`, and an isolated fixture workspace before Review Changes interaction.
+
+## NATIVE-REVIEW-CLOSURE-001 ACCEPTANCE BLOCKER RESOLUTION — 2026-12-18
+
+- **Stop point:** T09 remains `OPEN` under `NATIVE_REVIEW_PARTIAL`. The production project-buffer API and dirty guard were exercised in the attempted path, but the `NativeBufferBridge` receiver routed through a GPUI task deadlocked the focused fixture at `running 1 test`; the experiment was reverted.
+- **Dependency:** do not start T03 or T06, and do not promote startup-only Restricted Mode smoke to review acceptance. Existing regression `169/169` and fixture `1/1` are reused; no new full regression or native build was run.
+- **Next action:** requires Owner approval for one supported GPUI fixture scheduler/bridge integration adjustment, or a genuine owner-assisted executable fixture profile. Do not add a second harness, fabricate durable records, bypass the dirty guard, or repeat the same configuration.
+
+## CONTINUOUS PRODUCT DEVELOPMENT HANDOFF — T03/T06 — 2026-12-19
+
+- T03 and T06 are complete in the existing deterministic GPUI fixture: management Review navigation and clean Reject both use actual mouse event dispatch. Focused result: `1 passed, 0 failed`, 617 filtered.
+- T09 remains `DEFERRED_PRE_RELEASE_BLOCKER`; no executable Review evidence or release promotion is implied. The prior bridge/scheduler hang remains fixture-path debt only.
+- Next approved queue item is Agent Conversation & Streaming Closure. Preserve pinned Rust 1.100.0 MSVC, offline/locked dependencies, existing caches and the known full `agent_ui` hang debt.
+
+## AGENT-CONVERSATION-STREAMING-CLOSURE-001 CHECKPOINT — 2026-12-19
+
+- Backend/runtime verification: `runtime::tests` `17/17` and `worker::tests` `8/8` PASS under pinned offline locked Rust 1.100.0 MSVC. Evidence covers shared runtime behavior only.
+- Native conversation stop point: current `AgentPanel` connects Orbit to mode/management/buffer surfaces, while composer/history/stream rendering still belong to inherited ACP `ConversationView`; C04/C09/C20 cannot be promoted from backend evidence.
+- The existing UI persistence test exceeded 60 seconds and was stopped. Preserve known-hang debt and do not rerun the full `agent_ui` suite or increase timeouts.
+- Queue remains `AGENT_CONVERSATION_STREAMING_PARTIAL`; next implementation requires one approved scoped Orbit conversation UI bridge design before changing AgentPanel/ConversationView ownership. Native Review T09 and executable acceptance remain deferred pre-release blockers.
+
+## 2026-12-19 — FINAL VERIFICATION CHECKPOINT
+
+- Final scoped commands: pinned Rust 1.100.0 MSVC, offline, locked, `-j 1`; `cargo check` for `orbit_agent`, `agent_ui`, `zed --bin orbit`, targeted Clippy `-D warnings`, fmt `--check` and `git diff --check` all exit 0.
+- T03/T06 fixture and conversation backend evidence are recorded above; no full release build, executable launch, provider/MCP call or full `agent_ui` rerun was started.
+- Next implementation queue requires one approved scoped Orbit conversation UI bridge design; keep `NATIVE_REVIEW_PARTIAL`, `AGENT_CONVERSATION_STREAMING_PARTIAL` and `MVP_PARTIAL` until native acceptance evidence exists.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M02 CHECKPOINT
+
+- M02 implementation checkpoint: native Orbit conversation shell now consumes the shared runtime read model/events and uses the existing `MessageEditor`; runtime `17/17`, worker `8/8`, management `5/5`, check/Clippy/fmt/diff-check pass.
+- Do not classify M02 as complete: provider-backed stream, context/model controls, tool/approval timeline, native recovery interaction and full agent UI remain open.
+- Next independent queue: M03 explicit command execution and CLI lifecycle review; preserve T09 as mandatory pre-release debt and do not start release packaging.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M03 CHECKPOINT
+
+- M03 scoped evidence: `orbit_agent` `60/60`, CLI isolated target build exit `0`, disposable `help/status/ask` exit `0`; the shared native IDE artifact was not overwritten.
+- Keep M03 `PARTIAL`: interactive CLI lifecycle, ownership conflict/recovery, explicit command approval execution and cancellation/EOF/Ctrl+C acceptance remain open.
+- Next independent review may inspect M04 Skills/MCP and M05 provider adapters using deterministic fixtures; live network, credentials and paid fallback remain prohibited by Zero Cost Lock.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M04/M05 CHECKPOINT
+
+- M04 deterministic Skills/MCP tests: `23/23`; M05 deterministic provider tests: `7/7`; both run offline/locked with pinned Rust 1.100.0 MSVC.
+- Keep live MCP/provider verification NOT_RUN under local-first/Zero Cost Lock. Do not promote deterministic fixtures to live capability or release acceptance.
+- Remaining release queue is M06 native product integration, M07 measurement, M08 mandatory debt closure, M09/M10 consolidated acceptance, then conditional M11 packaging.
+
+## 2026-12-19 — T09 DIRTY-BUFFER CLOSURE
+
+- T09 scoped fixture now passes `1/1` with actual unsaved native edit, Reject Button dispatch, Pending preservation, buffer/disk preservation and clean retry after reload.
+- Running-executable Native Review remains the next mandatory acceptance gate; do not promote scoped GPUI evidence to release readiness or start packaging solely from this result.
+- Consolidated Orbit regression after the guard: `169 passed, 0 failed`; preserve this as current evidence and avoid redundant reruns before the next source change.
+
+## 2026-12-19 — NATIVE DEBUG BUILD CHECKPOINT
+
+- Correct command context is `native/`: `cargo +1.100.0-x86_64-pc-windows-msvc build --offline --locked -j 1 -p zed --bin orbit`; exit `0`, `2m46s`.
+- Root-directory invocation previously failed with `LNK2038` because `native/.cargo/config.toml` was not loaded, leaving Rust `/MD` against WebRTC `/MT`; preserve the native working directory for all future builds.
+- Debug artifact and assets verified; this does not close release build/package or running-executable Review gates. Do not repeat the failed root-directory command.
+
+- Rebuild both debug clients after the database identity lock revision. Keep CLI output target/orbit-cli-dev separate from target/debug/orbit.exe. Verify exported Review preimages before actual Undo.
+
+
+## 2026-12-26 — Debug clients
+- Native IDE build -p zed --bin orbit and CLI -p orbit_cli --bin orbit --target-dir target/orbit-cli-dev both exit 0 from native with pinned 1.100.0 MSVC --offline --locked -j 1. Child PATH must contain VS CMake 3.31.6. Use long profile paths. Short 8.3 alias rejected.
+- Disposable IDE PID 11324 restored session 1 context dirty.txt and completed synthetic Groq response, rendered Review, rejected concurrent CLI exit 1, terminated exit 0. Four-second sample 211542016 bytes WS, 72736768 private bytes, 9.375% of one CPU. Not release performance acceptance.
+- Release and packaging NOT_RUN. Recheck production provider authorization, remaining UX and end-to-end evidence before release.
+
+## Final sprint — local portable handoff
+- Owner M11 permits portable output and separate CLI identity. No installer, shell/registry actions, upstream bundling/upload script, auto-install, signing or publication. Existing upstream installer-specific blockers above do not apply to this format.
+- After M10 only, from native/ with pinned x64 MSVC, run cargo +1.100.0-x86_64-pc-windows-msvc --config .cargo/bundle-config.toml build --release --package zed --bin orbit --target x86_64-pc-windows-msvc --locked -j 1. CLI uses --package orbit_cli --bin orbit --target-dir target/orbit-cli-release instead, with same target/profile. Use distinct ide/ and cli/ directories. Never use baseline zed.exe.
+- Check required notices before staging. cargo-about 0.8.2 not found on PATH. Existing license generator would install tooling, so not executed. No release or packaging performed.

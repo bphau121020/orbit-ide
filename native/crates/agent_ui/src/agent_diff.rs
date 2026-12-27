@@ -46,6 +46,7 @@ use zed_actions::assistant::ToggleFocus;
 pub(crate) struct OrbitDiffPane {
     multibuffer: Entity<MultiBuffer>,
     editor: Entity<SplittableEditor>,
+    project: Entity<Project>,
     project_path: ProjectPath,
     workspace: WeakEntity<Workspace>,
     runtime: GpuiRuntimeClient,
@@ -167,6 +168,7 @@ impl OrbitDiffPane {
         Self {
             multibuffer,
             editor,
+            project,
             project_path,
             workspace,
             runtime,
@@ -227,7 +229,9 @@ impl OrbitDiffPane {
         let workspace = self.workspace.clone();
         workspace
             .update(cx, |workspace, cx| {
-                let _ = workspace.open_path(project_path, None, true, window, cx);
+                workspace
+                    .open_path(project_path, None, true, window, cx)
+                    .detach_and_log_err(cx);
             })
             .ok();
     }
@@ -235,6 +239,11 @@ impl OrbitDiffPane {
     fn submit_review(&mut self, decision: ReviewDisposition, cx: &mut Context<Self>) {
         if self.change.disposition != ReviewDisposition::Pending {
             self.review_state = "Conflict · review already resolved".to_owned();
+            cx.notify();
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.review_state = "Conflict · unsaved native edits preserved".to_owned();
             cx.notify();
             return;
         }
@@ -274,12 +283,31 @@ impl OrbitDiffPane {
                 return;
             }
         };
-        let command = if decision == ReviewDisposition::Rejected {
+        let approval = if decision == ReviewDisposition::Accepted {
+            None
+        } else {
+            let now_ms = orbit_now_ms();
+            let Ok(id) =
+                orbit_agent::ApprovalId::new(format!("review-{}-{now_ms}", self.change.id))
+            else {
+                return;
+            };
+            Some((
+                id.clone(),
+                RuntimeCommand::ApproveAction {
+                    request: request.clone(),
+                    approval_id: id,
+                    expires_at_ms: now_ms.saturating_add(5000),
+                    now_ms,
+                },
+            ))
+        };
+        let mut command = if decision == ReviewDisposition::Rejected {
             RuntimeCommand::ReviewChange {
                 change_id: self.change.id,
                 decision,
                 request,
-                approval_id: None,
+                approval_id: approval.as_ref().map(|(id, _)| id.clone()),
                 now_ms: orbit_now_ms(),
             }
         } else if decision == ReviewDisposition::Accepted {
@@ -294,18 +322,62 @@ impl OrbitDiffPane {
             RuntimeCommand::UndoChange {
                 change_id: self.change.id,
                 request,
-                approval_id: None,
+                approval_id: approval.as_ref().map(|(id, _)| id.clone()),
                 now_ms: orbit_now_ms(),
             }
         };
         let client = self.runtime.clone();
+        let project = self.project.clone();
+        let project_path = self.project_path.clone();
         let weak_pane = cx.entity().downgrade();
         let requested_decision = decision;
         self.review_state = format!("{} requested", review_label(decision));
         self._review_task = cx.spawn(async move |_, cx| {
             let result = cx
-                .background_spawn(async move { client.execute(command) })
+                .background_spawn(async move {
+                    if let Some((_, approval)) = approval {
+                        let result = client.execute(approval)?;
+                        if !matches!(
+                            result,
+                            RuntimeCommandResult::PermissionChecked {
+                                decision: orbit_agent::PermissionDecision::Allow,
+                                ..
+                            }
+                        ) {
+                            return Ok(result);
+                        }
+                    }
+                    match &mut command {
+                        RuntimeCommand::ReviewChange { now_ms, .. }
+                        | RuntimeCommand::UndoChange { now_ms, .. } => *now_ms = orbit_now_ms(),
+                        _ => {}
+                    }
+                    client.execute(command)
+                })
                 .await;
+            let should_reload = match &result {
+                Ok(RuntimeCommandResult::ChangeReviewed { change, result }) => {
+                    result.outcome == orbit_agent::ToolOutcome::Success
+                        && matches!(
+                            change.disposition,
+                            ReviewDisposition::Accepted | ReviewDisposition::Rejected
+                        )
+                }
+                Ok(RuntimeCommandResult::ToolExecuted { result, .. }) => {
+                    result.outcome == orbit_agent::ToolOutcome::Success
+                }
+                _ => false,
+            };
+            if should_reload {
+                if let Some(buffer) =
+                    project.read_with(cx, |project, cx| project.get_open_buffer(&project_path, cx))
+                {
+                    let reload = project.update(cx, |project, cx| {
+                        project.reload_buffers([buffer].into_iter().collect(), true, cx)
+                    });
+                    let _ = reload.await;
+                }
+            }
             weak_pane
                 .update(cx, |pane, cx| {
                     pane.review_state = review_result_label(&result);
@@ -553,7 +625,15 @@ impl Render for OrbitDiffPane {
                     .border_b_1()
                     .border_color(cx.theme().colors().border_variant)
                     .child(Label::new(format!("Orbit Review · change {change_id}")))
-                    .child(Label::new(self.review_state.clone()).color(Color::Muted))
+                    .child(Label::new(self.review_state.clone()).color(Color::Muted)),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
                     .child(
                         Button::new("orbit-review-open", "Open file")
                             .debug_selector(|| "orbit-review-open".into())
@@ -2436,6 +2516,7 @@ impl editor::Addon for EditorAgentDiffAddon {
 mod tests {
     use super::*;
     use crate::Keep;
+    use crate::orbit_management::OrbitManagementPanel;
     use acp_thread::AgentConnection as _;
     use agent_settings::AgentSettings;
     use editor::EditorSettings;
@@ -2639,8 +2720,11 @@ mod tests {
         let changed = "ONE\nkeep\nTHREE\nfour\nFIVE\n";
         let second_original = "second\n";
         let second_changed = "SECOND\n";
+        let clean_original = "clean original\n";
+        let clean_changed = "CLEAN CHANGED\n";
         fs::write(workspace_root.join("fixture.txt"), original).unwrap();
         fs::write(workspace_root.join("second.txt"), second_original).unwrap();
+        fs::write(workspace_root.join("clean.txt"), clean_original).unwrap();
 
         let fs = FakeFs::new(cx.executor());
         fs.insert_tree(
@@ -2648,6 +2732,7 @@ mod tests {
             json!({
                 "fixture.txt": original,
                 "second.txt": second_original,
+                "clean.txt": clean_original,
             }),
         )
         .await;
@@ -2747,11 +2832,80 @@ mod tests {
         )
         .await;
         assert_eq!(changes.len(), 3);
+        let selected_change = changes.first().cloned().unwrap();
+        assert!(selected_change.path.ends_with("created.txt"));
+        let management_runtime = client.inspect().unwrap();
+        let (management, management_cx) = cx.add_window_view(|_, _| OrbitManagementPanel::new());
+        management.update(management_cx, |management, _| {
+            management.configure_review(
+                project.clone(),
+                workspace.downgrade(),
+                client.clone(),
+                Some(workspace_scope.clone()),
+            );
+            management.update_from_runtime(management_runtime);
+        });
+        management_cx.run_until_parked();
+        let review_page = management_cx
+            .debug_bounds("orbit-management-page-review")
+            .expect("review management page control");
+        management_cx.simulate_mouse_move(review_page.center(), None, Modifiers::default());
+        management_cx.simulate_click(review_page.center(), Modifiers::default());
+        for _ in 0..10 {
+            management_cx.run_until_parked();
+        }
+        let open_selected = management_cx
+            .debug_bounds("orbit-open-review-0")
+            .expect("management changed-file control");
+        management_cx.simulate_mouse_move(open_selected.center(), None, Modifiers::default());
+        management_cx.simulate_click(open_selected.center(), Modifiers::default());
+        for _ in 0..10 {
+            management_cx.run_until_parked();
+        }
+        let selected_pane = workspace
+            .read_with(cx, |workspace, cx| {
+                workspace
+                    .active_item(cx)
+                    .and_then(|item| item.downcast::<OrbitDiffPane>())
+            })
+            .expect("management control should open native diff");
+        assert_eq!(
+            selected_pane.read_with(cx, |pane, cx| {
+                (
+                    pane.change.path.clone(),
+                    pane.editor
+                        .read_with(cx, |editor, cx| editor.rhs_editor().read(cx).text(cx)),
+                )
+            }),
+            (selected_change.path.clone(), "created\n".to_owned())
+        );
+        let selected_state = client.inspect().unwrap();
+        assert_eq!(
+            selected_state
+                .changes
+                .iter()
+                .find(|change| change.id == selected_change.id)
+                .map(|change| {
+                    (
+                        change.disposition,
+                        change.origin,
+                        change.session_id,
+                        change.turn_id,
+                    )
+                }),
+            Some((
+                selected_change.disposition,
+                orbit_agent::ChangeOrigin::Agent,
+                selected_change.session_id,
+                selected_change.turn_id,
+            ))
+        );
         let modified = changes
             .iter()
             .find(|change| change.path.ends_with("fixture.txt"))
             .cloned()
             .unwrap();
+        let modified_path = workspace_root.join("fixture.txt");
         assert_eq!(modified.original_content.as_deref(), Some(original));
         let changed_revision = content_revision(changed);
         assert_eq!(
@@ -2786,19 +2940,16 @@ mod tests {
         let next = cx
             .debug_bounds("orbit-review-next")
             .expect("next hunk control");
+        cx.simulate_mouse_move(next.center(), None, Modifiers::default());
         cx.simulate_click(next.center(), Modifiers::default());
         let previous = cx
             .debug_bounds("orbit-review-prev")
             .expect("previous hunk control");
+        cx.simulate_mouse_move(previous.center(), None, Modifiers::default());
         cx.simulate_click(previous.center(), Modifiers::default());
-        let reject = cx
-            .debug_bounds("orbit-review-reject")
-            .expect("reject control");
-        let _ = reject;
-        modified_pane.update(cx, |pane, cx| {
-            pane.submit_review(ReviewDisposition::Rejected, cx)
-        });
-        assert!(modified_pane.read_with(cx, |pane, _| pane.review_state.contains("requested")));
+        let undo = cx.debug_bounds("orbit-review-undo").expect("undo control");
+        cx.simulate_mouse_move(undo.center(), None, Modifiers::default());
+        cx.simulate_click(undo.center(), Modifiers::default());
         for _ in 0..10 {
             cx.run_until_parked();
         }
@@ -2814,6 +2965,273 @@ mod tests {
                 .map(|change| change.disposition),
             Some(ReviewDisposition::Rejected),
             "review state: {review_state}"
+        );
+        assert!(
+            review_state.contains("Success"),
+            "review state: {review_state}"
+        );
+        assert_eq!(std::fs::read_to_string(&modified_path).unwrap(), original);
+
+        let clean_edit_command = mutation.command(ToolOperation::EditFile {
+            path: workspace_root.join("clean.txt"),
+            expected_sha256: content_revision(clean_original),
+            replacement: clean_changed.to_owned(),
+        });
+        let clean_edit = mutation.execute(clean_edit_command, cx).await.unwrap();
+        assert!(matches!(
+            clean_edit,
+            RuntimeCommandResult::ToolExecuted {
+                result: ToolResult {
+                    outcome: ToolOutcome::Success,
+                    ..
+                },
+                ..
+            }
+        ));
+        fs.insert_tree(
+            workspace_root.clone(),
+            json!({
+                "fixture.txt": original,
+                "second.txt": second_changed,
+                "clean.txt": clean_changed,
+                "created.txt": "created\n",
+            }),
+        )
+        .await;
+        let clean_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected clean change result: {other:?}"),
+        };
+        let clean = clean_changes
+            .iter()
+            .find(|change| change.path.ends_with("clean.txt"))
+            .cloned()
+            .unwrap();
+        let clean_path = workspace_root.join("clean.txt");
+        let workspace_handle = workspace.clone();
+        let clean_pane = workspace
+            .update_in(cx, |_workspace, window, cx| {
+                OrbitDiffPane::deploy(
+                    clean.clone(),
+                    project.clone(),
+                    workspace_handle.downgrade(),
+                    client.clone(),
+                    workspace_scope.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        clean_pane.update_in(cx, |pane, window, cx| {
+            let editor = pane.editor.read(cx).rhs_editor().clone();
+            editor.update(cx, |editor, cx| {
+                editor.insert(" user edit", window, cx);
+            });
+        });
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        assert!(clean_pane.read_with(cx, |pane, cx| pane.is_dirty(cx)));
+        let dirty_undo = cx
+            .debug_bounds("orbit-review-undo")
+            .expect("dirty undo control");
+        cx.simulate_mouse_move(dirty_undo.center(), None, Modifiers::default());
+        cx.simulate_click(dirty_undo.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            client
+                .inspect()
+                .unwrap()
+                .changes
+                .iter()
+                .find(|change| change.id == clean.id)
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Pending)
+        );
+        clean_pane.update(cx, |pane, cx| {
+            assert!(pane.review_state.contains("unsaved native edits preserved"));
+            assert!(pane.is_dirty(cx));
+            assert!(
+                pane.editor
+                    .read(cx)
+                    .rhs_editor()
+                    .read(cx)
+                    .text(cx)
+                    .contains("user edit")
+            );
+            pane.review_state.clear();
+            cx.notify();
+        });
+        assert_eq!(std::fs::read_to_string(&clean_path).unwrap(), clean_changed);
+        cx.run_until_parked();
+        let clean_reject = cx
+            .debug_bounds("orbit-review-reject")
+            .expect("clean reject control");
+        cx.simulate_mouse_move(clean_reject.center(), None, Modifiers::default());
+        cx.simulate_click(clean_reject.center(), Modifiers::default());
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            client
+                .inspect()
+                .unwrap()
+                .changes
+                .iter()
+                .find(|change| change.id == clean.id)
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Pending)
+        );
+        assert!(clean_pane.read_with(cx, |pane, _| {
+            pane.review_state.contains("unsaved native edits preserved")
+        }));
+        assert!(clean_pane.read_with(cx, |pane, cx| {
+            pane.editor
+                .read_with(cx, |editor, cx| editor.rhs_editor().read(cx).text(cx))
+                .contains("user edit")
+        }));
+        assert_eq!(std::fs::read_to_string(&clean_path).unwrap(), clean_changed);
+        let clean_project_path = clean_pane.read_with(cx, |pane, _| pane.project_path.clone());
+        let clean_buffer = project
+            .read_with(cx, |project, cx| {
+                project.get_open_buffer(&clean_project_path, cx)
+            })
+            .expect("clean project buffer");
+        let reload = project.update(cx, |project, cx| {
+            project.reload_buffers([clean_buffer].into_iter().collect(), true, cx)
+        });
+        reload.await.unwrap();
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        assert!(!clean_pane.read_with(cx, |pane, cx| pane.is_dirty(cx)));
+        let clean_reject_after_reload = cx
+            .debug_bounds("orbit-review-reject")
+            .expect("clean reject control after reload");
+        cx.simulate_mouse_move(
+            clean_reject_after_reload.center(),
+            None,
+            Modifiers::default(),
+        );
+        cx.simulate_click(clean_reject_after_reload.center(), Modifiers::default());
+        fs.insert_tree(
+            workspace_root.clone(),
+            json!({
+                "fixture.txt": original,
+                "second.txt": second_changed,
+                "clean.txt": clean_original,
+                "created.txt": "created\n",
+            }),
+        )
+        .await;
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        let clean_state = client.inspect().unwrap();
+        assert_eq!(
+            clean_state
+                .changes
+                .iter()
+                .find(|change| change.id == clean.id)
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Rejected)
+        );
+        assert!(clean_pane.read_with(cx, |pane, _| pane.review_state.contains("Rejected")));
+        assert_eq!(
+            clean_pane.read_with(cx, |pane, cx| {
+                pane.editor
+                    .read_with(cx, |editor, cx| editor.rhs_editor().read(cx).text(cx))
+            }),
+            clean_original
+        );
+        assert_eq!(
+            std::fs::read_to_string(&clean_path).unwrap(),
+            clean_original
+        );
+        let clean_reject_again = cx
+            .debug_bounds("orbit-review-reject")
+            .expect("clean reject control remains present");
+        cx.simulate_mouse_move(clean_reject_again.center(), None, Modifiers::default());
+        cx.simulate_click(clean_reject_again.center(), Modifiers::default());
+        for _ in 0..5 {
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            client
+                .inspect()
+                .unwrap()
+                .changes
+                .iter()
+                .find(|change| change.id == clean.id)
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Rejected)
+        );
+
+        let second = changes
+            .iter()
+            .find(|change| change.path.ends_with("second.txt"))
+            .cloned()
+            .unwrap();
+        let second_path = workspace_root.join("second.txt");
+        let unrelated_path = workspace_root.join("unrelated.txt");
+        std::fs::write(&second_path, "user\n").unwrap();
+        std::fs::write(&unrelated_path, "unrelated\n").unwrap();
+        fs.insert_tree(
+            workspace_root.clone(),
+            json!({
+                "fixture.txt": original,
+                "second.txt": "user\n",
+                "created.txt": "created\n",
+                "unrelated.txt": "unrelated\n",
+            }),
+        )
+        .await;
+        let workspace_handle = workspace.clone();
+        let second_pane = workspace
+            .update_in(cx, |_workspace, window, cx| {
+                OrbitDiffPane::deploy(
+                    second,
+                    project.clone(),
+                    workspace_handle.downgrade(),
+                    client.clone(),
+                    workspace_scope.clone(),
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        let second_reject = cx
+            .debug_bounds("orbit-review-reject")
+            .expect("second reject control");
+        cx.simulate_mouse_move(second_reject.center(), None, Modifiers::default());
+        cx.simulate_click(second_reject.center(), Modifiers::default());
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
+        let conflict_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
+            RuntimeCommandResult::Changes { changes } => changes,
+            other => panic!("unexpected conflict change result: {other:?}"),
+        };
+        assert_eq!(
+            conflict_changes
+                .iter()
+                .find(|change| change.path.ends_with("second.txt"))
+                .map(|change| change.disposition),
+            Some(ReviewDisposition::Conflict)
+        );
+        assert!(second_pane.read_with(cx, |pane, _| pane.review_state.contains("Conflict")));
+        assert_eq!(std::fs::read_to_string(&second_path).unwrap(), "user\n");
+        assert_eq!(
+            std::fs::read_to_string(&unrelated_path).unwrap(),
+            "unrelated\n"
         );
 
         let created = changes
@@ -2849,10 +3267,8 @@ mod tests {
         let accept = cx
             .debug_bounds("orbit-review-accept")
             .expect("accept control");
-        let _ = accept;
-        created_pane.update(cx, |pane, cx| {
-            pane.submit_review(ReviewDisposition::Accepted, cx)
-        });
+        cx.simulate_mouse_move(accept.center(), None, Modifiers::default());
+        cx.simulate_click(accept.center(), Modifiers::default());
         for _ in 0..10 {
             cx.run_until_parked();
         }
@@ -2867,10 +3283,8 @@ mod tests {
                 .map(|change| change.disposition),
             Some(ReviewDisposition::Accepted)
         );
-        created_pane.update(cx, |pane, cx| {
-            pane.submit_review(ReviewDisposition::Accepted, cx)
-        });
-        cx.run_until_parked();
+        cx.simulate_mouse_move(accept.center(), None, Modifiers::default());
+        cx.simulate_click(accept.center(), Modifiers::default());
         let duplicate_changes = match client.execute(RuntimeCommand::InspectChanges).unwrap() {
             RuntimeCommandResult::Changes { changes } => changes,
             other => panic!("unexpected duplicate change result: {other:?}"),
@@ -2882,7 +3296,38 @@ mod tests {
                 .map(|change| change.disposition),
             Some(ReviewDisposition::Accepted)
         );
+        let open = cx.debug_bounds("orbit-review-open").expect("open control");
+        cx.simulate_mouse_move(open.center(), None, Modifiers::default());
+        cx.simulate_click(open.center(), Modifiers::default());
+        for _ in 0..10 {
+            cx.run_until_parked();
+        }
 
+        #[cfg(windows)]
+        let export = std::env::var("ORBIT_EXPORT_DISPOSABLE_REVIEW").as_deref() == Ok("1");
+        #[cfg(windows)]
+        if export {
+            for filename in ["accept.txt", "reject.txt", "undo.txt", "dirty.txt"] {
+                let path = workspace_root.join(filename);
+                fs::write(&path, original).unwrap();
+                let edit = mutation.command(ToolOperation::EditFile {
+                    path: path.clone(),
+                    expected_sha256: content_revision(original),
+                    replacement: changed.to_owned(),
+                });
+                assert!(matches!(
+                    mutation.execute(edit, cx).await.unwrap(),
+                    RuntimeCommandResult::ToolExecuted {
+                        result: ToolResult {
+                            outcome: ToolOutcome::Success,
+                            ..
+                        },
+                        ..
+                    }
+                ));
+                assert_eq!(fs::read_to_string(path).unwrap(), changed);
+            }
+        }
         worker.shutdown().unwrap();
         let mut restarted = AgentRuntimeWorker::start_default_with_store_path(
             fixture.store_path(),
@@ -2905,7 +3350,35 @@ mod tests {
             change.path.ends_with("fixture.txt")
                 && change.disposition == ReviewDisposition::Rejected
         }));
+        assert!(restored.iter().any(|change| {
+            change.path.ends_with("second.txt") && change.disposition == ReviewDisposition::Conflict
+        }));
         restarted.shutdown().unwrap();
+        #[cfg(windows)]
+        if export {
+            for filename in ["accept.txt", "reject.txt", "undo.txt", "dirty.txt"] {
+                assert!(
+                    restored
+                        .iter()
+                        .any(|change| Path::new(&change.path).ends_with(filename)
+                            && change.original_content.as_deref() == Some(original)
+                            && change.resulting_revision.as_deref()
+                                == Some(content_revision(changed).as_str())
+                            && change.disposition == ReviewDisposition::Pending)
+                );
+            }
+            let db = fixture
+                .profile_dir
+                .path()
+                .join(release_channel::app_identifier())
+                .join("db");
+            fs::create_dir_all(&db).unwrap();
+            let source = fixture.store_path();
+            assert!(!source.with_extension("sqlite-wal").exists());
+            fs::rename(source, db.join("orbit.sqlite")).unwrap();
+            println!("ORBIT_PROFILE={}", fixture.profile_dir.keep().display());
+            println!("ORBIT_WORKSPACE={}", fixture.workspace_dir.keep().display());
+        }
     }
 
     #[gpui::test]

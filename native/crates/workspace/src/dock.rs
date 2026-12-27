@@ -280,6 +280,7 @@ pub struct Dock {
     active_panel_index: Option<usize>,
     focus_handle: FocusHandle,
     restoration: DockRestoreState,
+    restored_layout: bool,
     zoom_layer_open: bool,
     modal_layer: Entity<ModalLayer>,
     _subscriptions: [Subscription; 2],
@@ -447,6 +448,7 @@ impl Dock {
                 focus_handle: focus_handle.clone(),
                 _subscriptions: [focus_subscription, zoom_subscription],
                 restoration: DockRestoreState::Restoring { pending: None },
+                restored_layout: false,
                 zoom_layer_open: false,
                 modal_layer,
             }
@@ -806,7 +808,7 @@ impl Dock {
 
         self.replay_pending_serialized_state(window, cx);
 
-        if panel.read(cx).starts_open(window, cx) {
+        if !self.restored_layout && panel.read(cx).starts_open(window, cx) {
             self.activate_panel_internal(index, window, cx);
             self.set_open_internal(true, window, cx);
         }
@@ -821,6 +823,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.restored_layout = crate::orbit_shell::enabled(cx);
         match &mut self.restoration {
             DockRestoreState::Restoring { pending } => {
                 *pending = Some(serialized);
@@ -1240,6 +1243,20 @@ impl Dock {
         }
     }
 
+    pub(super) fn restore_orbit_sizes(
+        &mut self,
+        workspace: &Workspace,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        for entry in &mut self.panel_entries {
+            entry.size_state = workspace
+                .persisted_panel_size_state(entry.panel.panel_key(), cx)
+                .unwrap_or_else(|| entry.panel.initial_size_state(window, cx));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn load_persisted_size_state(
         workspace: &Workspace,
         panel_key: &'static str,
@@ -1251,6 +1268,7 @@ impl Dock {
             .or(workspace.session_id())?;
         let kvp = KeyValueStore::global(cx);
         let scope = kvp.scoped(PANEL_SIZE_STATE_KEY);
+        let panel_key = workspace.orbit_layout.size_key(panel_key);
         scope
             .read(&format!("{workspace_id}:{panel_key}"))
             .log_err()
@@ -1259,8 +1277,84 @@ impl Dock {
     }
 }
 
+impl Dock {
+    fn orbit_sidebar_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        if !crate::orbit_shell::enabled(cx) || self.position == DockPosition::Bottom {
+            return None;
+        }
+        let name = self.visible_panel()?.persistent_name();
+        let panels = [
+            (crate::orbit_shell::PROJECT, "Explorer", IconName::FileTree),
+            ("Outline Panel", "Outline", IconName::ListTree),
+            ("GitPanel", "Git", IconName::GitBranch),
+        ];
+        let (_, title, _) = panels.iter().find(|(panel, _, _)| *panel == name)?;
+        let collapse = self.toggle_action();
+        Some(
+            h_flex()
+                .w_full()
+                .h(px(36.))
+                .flex_shrink_0()
+                .px_2()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().colors().border)
+                .child(
+                    div().flex_1().min_w_0().overflow_hidden().child(
+                        Label::new(*title)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+                )
+                .children(panels.iter().filter_map(|&(target, label, icon)| {
+                    if target == name {
+                        return None;
+                    }
+                    let index = self.panel_index_for_persistent_name(target, cx)?;
+                    let panel = &self.panel_entries[index].panel;
+                    if !panel.enabled(cx) {
+                        return None;
+                    }
+                    let action = panel.toggle_action(window, cx);
+                    Some(
+                        IconButton::new(label, icon)
+                            .aria_label(label)
+                            .tab_index(0isize)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text(label))
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(action.boxed_clone(), cx)
+                            }),
+                    )
+                }))
+                .child(
+                    IconButton::new("orbit-project-search", IconName::MagnifyingGlass)
+                        .aria_label("Search project")
+                        .tab_index(0isize)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text("Search project"))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::NewSearch), cx)
+                        }),
+                )
+                .child(
+                    IconButton::new("orbit-collapse-sidebar", IconName::Close)
+                        .aria_label("Collapse sidebar")
+                        .tab_index(0isize)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text("Collapse sidebar"))
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(collapse.boxed_clone(), cx)
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for Dock {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch_context = Self::dispatch_context(cx);
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
@@ -1349,12 +1443,19 @@ impl Render for Dock {
                             Axis::Horizontal => this.w_full().h_full(),
                             Axis::Vertical => this.h_full().w_full(),
                         })
-                        .child(
-                            entry
+                        .map(|body| {
+                            let panel = entry
                                 .panel
                                 .to_any()
-                                .cached(StyleRefinement::default().v_flex().size_full()),
-                        ),
+                                .cached(StyleRefinement::default().v_flex().size_full());
+                            if let Some(header) = self.orbit_sidebar_header(window, cx) {
+                                body.v_flex()
+                                    .child(header)
+                                    .child(div().flex_1().min_h_0().w_full().child(panel))
+                            } else {
+                                body.child(panel)
+                            }
+                        }),
                 )
                 .when(self.resizable(cx), |this| {
                     this.child(create_resize_handle())

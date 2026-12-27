@@ -1,5 +1,21 @@
 # VERIFICATION_DEBT — ARCH-001
 
+## 2026-12-26 — Mandatory verification debt · RELEASE_BLOCKED
+
+Current disposition for the items below. Earlier checkpoints retain their original scope. Sources are docs/STATUS.md (FINAL SPRINT and RELEASE_BLOCKED), BUILD_VERIFICATION_QUEUE.md (Debug clients) and existing native/target logs. Both on-disk debug SHA-256 values match STATUS (IDE 9aeec5c6, CLI d8785a4d). Hashes identify artifacts only.
+
+| Gate | Evidence and remaining acceptance |
+|---|---|
+| Regression · CLOSED_FOR_SCOPE | finalui26.log recorded 614/618. focus26.log confirms 4/4 fixes and verifiedui26.log confirms 618/618 with zero ignored. lastreg26.log totals 188 across six packages, including MCP. clifixresult26.log confirms CLI 3/3. This resolves the earlier suite hang for that run only. |
+| M05 provider · BLOCKED | Owner has no verified live configuration. Default clients have no live models. Require approved credential reference, verified terms, fresh free eligibility and quota, trusted startup discovery and an authorized synthetic prompt through production dispatch. Offline Groq/OpenRouter results cover simulation only. |
+| MCP and commands · LIMITED | IsolatedLocal echo, explicit approvals, denial, refusal of piped approval and journal restart without replay are recorded for the CLI. External transport and live execution remain NOT_RUN under policy. Autonomous commands remain unavailable. No OS containment claim. |
+| M06 native and CLI · OPEN | Disposable IDE restored conversation, context, model and Review, rejected concurrent CLI and exited cleanly. Prior debug runs exercised streaming, approvals, cancellation and restart. Verify the complete current-client workflow including attachments, incremental output, task/tool timeline, approval, cancellation, conflicts and recovery. Full CLI scenario matrix remains open. |
+| M06 Review · OPEN | T03/T06/T09 retain GPUI coverage. Earlier executables exercised navigation, Accept, Reject, Undo and dirty conflict. Current IDE restored Review only. Verify fresh reversals on the identified build with validated preimages, preserved user edits, User/Accepted audit attribution, disk and restart without replay. Keep invalid historical export excluded. Rename/delete presentation remains unavailable. |
+| M07 performance · OPEN | Debug IDE sample and pre-fix CLI timings are observations only. Repeat representative workloads with identified artifacts and evaluate against acceptance criteria. |
+| M08 mandatory debt · OPEN | Reconciliation alone cannot close outstanding native UX, diagnostics navigation, startup safety and runtime integration checks. Retain unverified symlink, Git helper/hook, explicit LSP and subprocess boundaries. |
+| M09–M10 consolidated acceptance · OPEN | Final security review, QA and end-to-end acceptance require evidence across the intended clients and configuration. Scoped regression and debug smoke cover only the paths above. |
+| M11–M12 · NOT_RUN / OPEN | Release build and packaging have not started. Release acceptance and final handoff remain pending prerequisite evidence. |
+
 ## ORBIT-PRE-RELEASE-001 — 2026-12-14
 
 - **PASS, scoped:** shared runtime Skills configuration/activation and MCP read-model state compile and are covered by the existing 169-test regression plus 23 Skills/MCP fixtures. Unsupported CLI slash input is explicitly fail-closed in a real debug CLI probe.
@@ -526,3 +542,83 @@ Nguồn lịch sử: `docs/archive/reports/UI-005-QA.md`. Browser evidence mới
 - **OPEN / POLICY:** live provider inference and MCP process transport/durable execution remain NOT_RUN/disabled by local-first policy. Autonomous commands remain unavailable without OS containment; no sandbox claim is made.
 - **OPEN:** `message_editor::tests::test_context_completion_provider_mentions` remains a bounded hang from prior evidence; root cause is UNKNOWN and no skip/timeout weakening was introduced. Full `agent_ui` regression is not PASS.
 
+## NATIVE-REVIEW-CLOSURE-001 FINAL ACCEPTANCE — 2026-12-18
+
+- **CLOSED_FOR_SCOPE:** GPUI click-dispatch cause is established: `simulate_click` required a preceding mouse-move for hitbox hover/capture. The production `ButtonLike` handler path remains unchanged; the existing fixture now uses real event dispatch.
+- **CLOSED_FOR_SCOPE:** The deterministic fixture verifies event-driven Open/Prev/Next/Undo/Accept and Reject-conflict, disk/user-change preservation, duplicate protection and durable restart states. `undo_change` now persists successful Undo as `Rejected`.
+- **OPEN / P1:** T09 review-pane dirty-buffer acceptance remains unverified end-to-end. `AgentPanel::execute_native_buffer_operation` contains the fail-closed dirty/external checks, but no safe native Review fixture with an unsaved buffer was completed.
+- **OPEN / P2:** T03 management-level changed-file navigation and T06 clean native Reject were not fully exercised; T08/T15 are scoped PASS. Rename/delete presentation remains explicit unavailable. Running executable startup was verified only to Restricted Mode, not Review Changes.
+- **Verification:** consolidated Orbit regression `169/169`, focused native review fixture `1/1`, fmt/check/Clippy/diff-check and debug build PASS. Full `agent_ui --lib` remains NOT_RUN/known-hang debt; no OS sandbox, live provider/MCP or release claim is made.
+
+## NATIVE-REVIEW-CLOSURE-001 REMAINING GATES — 2026-12-18
+
+- **BLOCKED_BY_OWNER_ASSISTANCE / P1:** T09 cannot be promoted from OPEN with current authorized automation. A genuine Agent mutation profile is not available to the running executable, and fabricating ChangeRecord rows or adding a new automation/backend is prohibited.
+- **NOT_STARTED_BY_DEPENDENCY:** T03 management changed-file navigation and T06 clean native Reject remain gated on T09. Existing fixture/backend evidence remains valid but is not reclassified as running-executable evidence.
+- **PRESERVED:** full `agent_ui` known-hang debt, rename/delete unavailable state, no OS sandbox claim, local-first/Zero Cost Lock and no provider/MCP network execution.
+
+- Reverify IDE/CLI ownership with matched database identity locking. Earlier debug executable used a process-local session namespace. Original Review export is unsuitable for reversal because stored preimage lost line breaks. Full agent_ui, policy-gated live integration and release remain open.
+
+## AGENT-CONVERSATION-STREAMING-CLOSURE-001 — 2026-12-19
+
+- **PARTIAL / P1:** Orbit runtime/backend has shared session, turn, context, routing, stream-event, cancellation and durable recovery machinery, but native AgentPanel does not consume Orbit conversation events into its composer/history/message view. It still renders the inherited ACP `ConversationView` path.
+- **VERIFIED BACKEND:** runtime `17/17` and worker `8/8` targeted tests pass, including deterministic stream lifecycle, stale/duplicate events, cancellation and restart persistence. This does not constitute native UI or executable acceptance.
+- **OPEN / P1:** C04/C09/C20 require a production Orbit UI bridge for composer submission, session history, incremental `RuntimeEvent::StreamText` rendering, cancellation and coherent native workflow. No second runtime/event bus was introduced.
+- **PRESERVED / P2:** `test_active_thread_serialize_and_load_round_trip` exceeded the bounded 60-second limit and was stopped; full `agent_ui` remains NOT_RUN/known-hang debt. No timeout, skip or weakened assertion was added.
+- **POLICY:** live provider/MCP transport remains disabled by local-first/Zero Cost Lock; no OS sandbox, executable Review, release or live inference claim is made.
+
+## 2026-12-19 — FINAL VERIFICATION CHECKPOINT
+
+- **VERIFIED:** T03/T06 existing fixture scope `1/1`, conversation backend `17/17 + 8/8`, locked offline check, targeted Clippy `-D warnings`, fmt and diff-check all pass after the minimal selector lint fix.
+- **OPEN / P1:** Native Orbit conversation composer/history/stream bridge remains unimplemented in `AgentPanel`; C04/C09/C20 are not promoted from backend evidence. T09 dirty-buffer running-executable acceptance remains `DEFERRED_PRE_RELEASE_BLOCKER`.
+- **PRESERVED / P2:** inherited `agent_ui` bounded-hang debt, rename/delete unavailable state, and lack of live provider/MCP or OS sandbox evidence remain unchanged. No unsupported PASS claim was added.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M02 CHECKPOINT
+
+- **CLOSED_FOR_SCOPE:** Native Orbit session shell is connected to the existing runtime/store: new/select session, durable turn history, draft composer, prompt submission, cancellation request and event status/transcript refresh are implemented and compiled.
+- **OPEN / P1:** Native acceptance for context attachments, model selection, actual provider-backed incremental stream, plan/task/tool timeline, approval/denial and restart interaction remains incomplete. Backend tests do not promote these to native UI PASS.
+- **PRESERVED / P1/P2:** T09 dirty-buffer running-executable Review blocker, full `agent_ui` known hang, live provider/MCP policy debt, rename/delete limitation and no OS sandbox claim remain unchanged.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M03 CHECKPOINT
+
+- **VERIFIED / scoped:** typed command safety fixtures and provider/Skills/MCP policy fixtures are included in `orbit_agent` `60/60`; disposable CLI help/status/ask entry points pass with explicit provider dispatch.
+- **OPEN / P1:** complete CLI session/history/context/model/approval/command/cancellation/ownership/recovery lifecycle is not verified as one workflow. `orbit_cli` has no unit tests of its own, so the binary probe remains the primary entry-point evidence.
+- **PRESERVED:** autonomous command execution remains unavailable without enforceable OS containment; no OS sandbox or unrestricted shell PASS claim is made.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M04/M05 CHECKPOINT
+
+- **VERIFIED / deterministic:** Skills/MCP `23/23` and provider adapter `7/7` tests pass for local policy, approval, schema, bounded output, identity, cancellation, failure and redaction boundaries.
+- **OPEN / POLICY:** live MCP transport and live provider inference remain NOT_RUN. No credentials, private project content, paid fallback or external destination was used; deterministic adapter evidence is not operational/live evidence.
+
+## 2026-12-19 — T09 DIRTY-BUFFER CLOSURE
+
+- **CLOSED_FOR_SCOPE:** `OrbitDiffPane::submit_review` rejects review dispatch while the native `MultiBuffer` is dirty; the GPUI fixture proves unsaved content and disk are preserved, durable state stays `Pending`, and a clean retry after reload succeeds.
+- **OPEN / RELEASE:** running-executable Review Changes acceptance, full `agent_ui` regression and rename/delete native presentation remain. T09 classification is `PASS_SCOPED_GPUI`, not full release acceptance.
+- **PRESERVED:** the prior bridge/scheduler hang remains fixture-path debt only; no timeout, skip, bypass or unsupported PASS claim was added.
+- **REGRESSION:** consolidated Orbit regression after the production guard is `169/169`; full `agent_ui` and running-executable acceptance remain separate gates.
+
+## ORBIT-FINAL-SPRINT — NATIVE DEBUG BUILD CHECKPOINT — 2026-12-19
+
+- **VERIFIED:** Correct-context pinned debug build from `native/` passed with exit `0` in `2m46s`; `orbit.exe` is x64/Windows CUI and debug runtime assets are present.
+- **ROOT CAUSE CLOSED:** The earlier linker failure was caused by invoking Cargo from the repository root, which omitted `native/.cargo/config.toml` and mixed Rust `/MD` with WebRTC `/MT`. This was not fixed by weakening Spectre, CRT or dependency checks.
+- **OPEN / RELEASE:** No release artifact/package, executable Native Review, complete native conversation/CLI lifecycle or full `agent_ui` verification is claimed. Preserve `RELEASE_BLOCKED` until those gates have evidence.
+- **INTEGRITY:** Cargo.lock SHA-256 remains `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; no generated target metadata is included in the working diff.
+
+## NATIVE-REVIEW-CLOSURE-001 ACCEPTANCE BLOCKER RESOLUTION — 2026-12-18
+
+- **OPEN / P1:** T09 remains unverified end-to-end. The attempted native-buffer extension used `Buffer::edit` and `Buffer::is_dirty`, configured `NativeBufferBridge`, and routed its receiver to `AgentPanel::execute_native_buffer_operation` while triggering the existing Undo Button with mouse-move plus click.
+- **Confirmed blocker:** the focused GPUI test compiled but hung at `running 1 test` before assertion/exit, requiring bounded stop. The bridge/scheduler experiment was reverted; no bypass, fabricated record, or production safety weakening was introduced.
+- **NOT_STARTED_BY_DEPENDENCY:** T03 management navigation and T06 clean native Reject remain gated on T09 PASS. The existing production dirty/external fail-closed guard and deterministic backend fixture evidence remain valid but do not close T09.
+- **PRESERVED:** full `agent_ui` known-hang debt, no OS sandbox claim, local-first/Zero Cost Lock, no provider/MCP network execution and no new test/build claim for this checkpoint.
+
+## CONTINUOUS PRODUCT DEVELOPMENT HANDOFF — T03/T06 — 2026-12-19
+
+- **CLOSED_FOR_SCOPE:** T03 management changed-file navigation is verified in the existing deterministic GPUI fixture using the actual Review page button event and `OrbitDiffPane` deployment; attribution and unchanged disposition are checked.
+- **CLOSED_FOR_SCOPE:** T06 clean native Reject is verified through the actual Reject Button. Successful review outcomes reload the open project buffer, while conflict/failed outcomes remain fail-closed; disk, buffer, durable state and duplicate safety are checked.
+- **DEFERRED_PRE_RELEASE_BLOCKER / P1:** T09 dirty-buffer native acceptance remains OPEN. The earlier bridge/scheduler fixture hang is not reclassified as a production runtime deadlock. Running-executable Native Review remains unverified.
+- **PRESERVED:** full `agent_ui` known-hang debt, rename/delete unavailable state, no OS sandbox claim, local-first/Zero Cost Lock and no provider/MCP network execution.
+
+
+## 2026-12-26 — Regression
+- Full agent_ui hang/regression debt closed for current test suite only. First 614/618, corrected view/focus and platform keymap, targeted 4/4, then 618 passed, 0 failed or ignored, 130.28s, exit 0. Six Orbit packages 188 passed. Preserve executable, performance, production provider and release gates.
+
+- Owner confirmed live configuration unavailable. Preserve M05 production discovery/dispatch and M07-M12 acceptance gates. MCP approval covers isolated in-memory calls only. No external transport, paid fallback or live inference. No current release artifact.

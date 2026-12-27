@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use acp_thread::{AcpThread, AcpThreadEvent, MentionUri, line_range_suffix};
@@ -39,7 +39,7 @@ use crate::ExpandMessageEditor;
 use crate::ManageProfiles;
 use crate::agent_connection_store::AgentConnectionStore;
 use crate::completion_provider::{AgentContextSelection, AgentContextSource};
-use crate::orbit_management::OrbitManagementPanel;
+use crate::orbit_management::{OpenOrbitControlCenter, OrbitManagementPage, OrbitManagementPanel};
 use crate::orbit_workspace::{OrbitAgentWorkspaceReadModel, OrbitWorkspaceMode};
 use crate::terminal_thread_metadata_store::{
     TerminalThreadMetadata, TerminalThreadMetadataStore, compose_terminal_thread_title,
@@ -70,12 +70,14 @@ use chrono::{DateTime, Utc};
 use client::UserStore;
 use cloud_api_types::Plan;
 use collections::HashMap;
-use editor::{Editor, MultiBuffer};
+use editor::{Editor, EditorMode, MultiBuffer};
 use extension_host::ExtensionStore;
 use feature_flags::{CreateThreadToolFeatureFlag, FeatureFlagAppExt as _};
 use orbit_agent::{
-    AgentMode, AgentRuntimeWorker, FileMetadata, RuntimeCommand, RuntimeWorkerConfig,
-    ToolOperation, ToolOutcome, ToolResult, ToolValue, WorkspaceBoundary, content_revision,
+    AgentMode, AgentRuntimeWorker, AgentSessionId, AgentSessionReadModel, ControlCenterServer,
+    FileMetadata, GpuiRuntimeClient, RuntimeCommand, RuntimeCommandResult, RuntimeEvent,
+    RuntimeReadModel, RuntimeWorkerConfig, ToolOperation, ToolOutcome, ToolResult, ToolValue,
+    WorkspaceBoundary, content_revision,
 };
 
 use fs::Fs;
@@ -93,6 +95,7 @@ use project::{Project, ProjectPath, Worktree};
 use settings::{NotifyWhenAgentWaiting, Settings, SettingsStore, update_settings_file};
 
 use crate::diagnostics::DiagnosticsOptions;
+use crate::message_editor::{MessageEditor, MessageEditorEvent, SessionCapabilities};
 use crate::orbit_buffer_bridge::{NativeBufferBridge, NativeBufferRequest};
 use search::{BufferSearchBar, buffer_search::Deploy as DeployBufferSearch};
 use terminal::Event as TerminalEvent;
@@ -178,6 +181,7 @@ impl Render for AgentAccountLabels {
 
 const AGENT_PANEL_KEY: &str = "agent_panel";
 const MIN_PANEL_WIDTH: Pixels = px(300.);
+const ORBIT_PANEL_WIDTH: Pixels = px(360.);
 const LAST_USED_AGENT_KEY: &str = "agent_panel__last_used_external_agent";
 const LAST_CREATED_ENTRY_KIND_KEY: &str = "agent_panel__last_created_entry_kind";
 const TERMINAL_AGENT_TELEMETRY_ID: &str = "terminal";
@@ -481,6 +485,40 @@ pub fn init(cx: &mut App) {
     cx.observe_new(
         |workspace: &mut Workspace, _window, _cx: &mut Context<Workspace>| {
             workspace
+                .register_action(
+                    |workspace, action: &workspace::orbit_shell::OpenManagement, window, cx| {
+                        use workspace::orbit_shell::ManagementPage;
+                        let page = match action.page {
+                            ManagementPage::Tasks => OrbitManagementPage::Tasks,
+                            ManagementPage::ModelIntelligence => {
+                                OrbitManagementPage::ModelIntelligence
+                            }
+                            ManagementPage::Observatory => OrbitManagementPage::Observatory,
+                            ManagementPage::Providers => OrbitManagementPage::Providers,
+                            ManagementPage::SkillsMcp => OrbitManagementPage::SkillsMcp,
+                        };
+                        if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
+                            workspace.focus_panel::<AgentPanel>(window, cx);
+                            panel.update(cx, |panel, cx| {
+                                panel.orbit_management_open = true;
+                                let snapshot = panel.orbit_runtime.gpui_client().inspect();
+                                panel.orbit_management.update(cx, |management, cx| {
+                                    if let Ok(snapshot) = snapshot {
+                                        management.update_from_runtime(snapshot);
+                                    }
+                                    management.show_page(page, cx);
+                                });
+                                cx.notify();
+                            });
+                        }
+                    },
+                )
+                .register_action(|workspace, _: &OpenOrbitControlCenter, window, cx| {
+                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
+                        workspace.focus_panel::<AgentPanel>(window, cx);
+                        panel.update(cx, |panel, cx| panel.open_orbit_control_center(cx));
+                    }
+                })
                 .register_action(|workspace, _: &NewThread, window, cx| {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
                         panel.update(cx, |panel, cx| {
@@ -1231,6 +1269,1783 @@ impl BaseView {
     }
 }
 
+fn orbit_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as u64)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OrbitPane {
+    #[default]
+    Conversation,
+    History,
+    Models,
+    Context,
+    Changes,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct OrbitDispatch {
+    session_id: AgentSessionId,
+    turn_id: orbit_agent::AgentTurnId,
+    mode: AgentMode,
+    model: orbit_models::ModelKey,
+    files: Vec<(orbit_agent::ContextItemId, String)>,
+}
+
+fn orbit_model_issue(model: &orbit_models::ModelRecord) -> Option<&'static str> {
+    use orbit_models::{AccessState, Availability, Capability, EvidenceFreshness, ProviderTerms};
+    if !model.cost.zero_cost_eligible() || model.cost_freshness != EvidenceFreshness::Fresh {
+        Some("Zero-cost eligibility unverified")
+    } else if model.access != AccessState::Authorized
+        || model.provider_terms != ProviderTerms::Allowed
+    {
+        Some("Access unavailable")
+    } else if model.availability != Availability::Available
+        || model.metadata_freshness != EvidenceFreshness::Fresh
+    {
+        Some("Availability unverified")
+    } else if !model.capabilities.contains(&Capability::Chat)
+        || model.context_limit.unwrap_or_default() == 0
+        || model.output_limit.unwrap_or_default() == 0
+    {
+        Some("Chat or model limits unavailable")
+    } else {
+        None
+    }
+}
+
+fn orbit_activity(state: Option<orbit_models::RequestLifecycle>) -> (&'static str, Color) {
+    use orbit_models::RequestLifecycle::*;
+    match state {
+        Some(Started) => ("Waiting for response", Color::Accent),
+        Some(Streaming) => ("Streaming", Color::Accent),
+        Some(Completed) => ("Completed", Color::Success),
+        Some(Failed) => ("Request failed", Color::Error),
+        Some(Cancelled) => ("Stopped", Color::Muted),
+        Some(RateLimited) => ("Rate limited", Color::Warning),
+        Some(QuotaExhausted) => ("Quota exhausted", Color::Warning),
+        None => ("Idle", Color::Muted),
+    }
+}
+
+fn orbit_turn_queued(turn: &orbit_agent::AgentTurnReadModel) -> bool {
+    turn.response.is_empty()
+        && turn.activity.iter().any(|line| {
+            matches!(
+                line.as_str(),
+                "Agent · queued" | "Plan · queued" | "Queue · queued"
+            )
+        })
+        && !turn.activity.iter().any(|line| {
+            line.starts_with("Request · ")
+                || matches!(
+                    line.as_str(),
+                    "Task · Failed" | "Task · Cancelled" | "Task · Completed"
+                )
+        })
+}
+
+#[cfg(test)]
+mod orbit_conversation_tests {
+    use super::*;
+
+    #[test]
+    fn orbit_diagnostics_rejects_unrelated_files_and_unavailable_results() {
+        let record = orbit_agent::DiagnosticRecord {
+            path: "project\\src\\main.rs".into(),
+            start_line: 2,
+            start_column: 3,
+            end_line: 2,
+            end_column: 5,
+            severity: "warning".into(),
+            message: "unused variable".into(),
+            source: None,
+        };
+        let result = ToolResult::success("ok", ToolValue::Diagnostics(vec![record]));
+        let path = "project/src/main.rs";
+        assert!(
+            OrbitConversationView::diagnostics_output(result.clone(), path)
+                .contains("3:4 · warning · unused variable")
+        );
+        let mismatch = OrbitConversationView::diagnostics_output(result, "project/main.rs");
+        assert!(mismatch.contains("scope mismatch"));
+        assert!(!mismatch.contains("unused variable"));
+        let unavailable = ToolResult::failure(ToolOutcome::Unavailable, "provider missing");
+        assert!(
+            OrbitConversationView::diagnostics_output(unavailable, path).contains("unavailable")
+        );
+    }
+
+    #[test]
+    fn orbit_dispatch_needs_a_queued_turn_without_a_request() {
+        let mut turn = orbit_agent::AgentTurnReadModel {
+            id: orbit_agent::AgentTurnId(1),
+            prompt: "Check this file".into(),
+            response: String::new(),
+            activity: Vec::new(),
+        };
+        assert!(!orbit_turn_queued(&turn));
+        turn.activity.push("Agent · queued".into());
+        assert!(orbit_turn_queued(&turn));
+        for event in [
+            "Request · Started",
+            "Request · Cancelled",
+            "Task · Failed",
+            "Task · Completed",
+        ] {
+            turn.activity.push(event.into());
+            assert!(!orbit_turn_queued(&turn));
+            turn.activity.pop();
+        }
+        turn.response = "Done".into();
+        assert!(!orbit_turn_queued(&turn));
+    }
+
+    #[test]
+    fn orbit_model_requires_fresh_zero_cost_chat_evidence() {
+        use orbit_models::*;
+        let mut model =
+            ModelRecord::unverified(ModelKey::new(ProviderId::Groq, "fixture").unwrap());
+        assert!(orbit_model_issue(&model).is_some());
+        model.access = AccessState::Authorized;
+        model.provider_terms = ProviderTerms::Allowed;
+        model.availability = Availability::Available;
+        model.cost = CostClassification::VerifiedFree;
+        model.cost_freshness = EvidenceFreshness::Fresh;
+        model.metadata_freshness = EvidenceFreshness::Fresh;
+        model.context_limit = Some(4096);
+        model.output_limit = Some(512);
+        model.capabilities.insert(Capability::Chat);
+        assert!(orbit_model_issue(&model).is_none());
+        model.cost_freshness = EvidenceFreshness::Stale;
+        assert!(orbit_model_issue(&model).is_some());
+        model.cost_freshness = EvidenceFreshness::Fresh;
+        model.cost = CostClassification::Paid;
+        assert!(orbit_model_issue(&model).is_some());
+    }
+}
+
+struct OrbitConversationView {
+    workspace: WeakEntity<Workspace>,
+    project: WeakEntity<Project>,
+    review_root: Option<String>,
+    runtime: GpuiRuntimeClient,
+    composer: Entity<MessageEditor>,
+    composer_session: Option<AgentSessionId>,
+    drafts: std::collections::BTreeMap<AgentSessionId, Entity<MessageEditor>>,
+    transcript: gpui::ScrollHandle,
+    snapshot: Option<RuntimeReadModel>,
+    pane: OrbitPane,
+    approval: Option<OrbitDispatch>,
+    diagnostics_attempt: Option<(
+        AgentSessionId,
+        orbit_models::RequestId,
+        orbit_tasks::ExecutionAttemptId,
+    )>,
+    diagnostics_result: Option<(orbit_agent::ContextItemId, String)>,
+    diagnostics_busy: bool,
+    command_pending: bool,
+    status: String,
+    _composer_subscription: Subscription,
+}
+
+impl OrbitConversationView {
+    fn new(
+        workspace: WeakEntity<Workspace>,
+        project: WeakEntity<Project>,
+        review_root: Option<String>,
+        runtime: GpuiRuntimeClient,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = Self::new_composer(&workspace, &project, window, cx);
+        let _composer_subscription =
+            cx.subscribe_in(&composer, window, Self::handle_composer_event);
+        Self {
+            workspace,
+            project,
+            review_root,
+            runtime,
+            composer,
+            composer_session: None,
+            drafts: Default::default(),
+            transcript: gpui::ScrollHandle::new(),
+            snapshot: None,
+            pane: OrbitPane::Conversation,
+            approval: None,
+            diagnostics_attempt: None,
+            diagnostics_result: None,
+            diagnostics_busy: false,
+            command_pending: false,
+            status: String::new(),
+            _composer_subscription,
+        }
+    }
+
+    fn new_composer(
+        workspace: &WeakEntity<Workspace>,
+        project: &WeakEntity<Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MessageEditor> {
+        cx.new(|cx| {
+            MessageEditor::new(
+                workspace.clone(),
+                project.clone(),
+                None,
+                Arc::new(parking_lot::RwLock::new(SessionCapabilities::default())),
+                AgentId("Orbit".into()),
+                "Message Orbit or mention a file with @",
+                EditorMode::AutoHeight {
+                    min_lines: 2,
+                    max_lines: Some(6),
+                },
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected().map(|session| session.id);
+        if self.composer_session == selected {
+            return;
+        }
+        if let Some(previous) = self.composer_session {
+            let focused = self.composer.focus_handle(cx).contains_focused(window, cx);
+            if !self.composer.read(cx).is_empty(cx) {
+                self.drafts.insert(previous, self.composer.clone());
+            }
+            self.composer = selected
+                .and_then(|id| self.drafts.remove(&id))
+                .unwrap_or_else(|| Self::new_composer(&self.workspace, &self.project, window, cx));
+            self._composer_subscription =
+                cx.subscribe_in(&self.composer, window, Self::handle_composer_event);
+            if focused {
+                window.focus(&self.composer.focus_handle(cx), cx);
+            }
+        }
+        self.composer_session = selected;
+    }
+
+    fn handle_composer_event(
+        &mut self,
+        composer: &Entity<MessageEditor>,
+        event: &MessageEditorEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if composer != &self.composer {
+            return;
+        }
+        match event {
+            MessageEditorEvent::Send | MessageEditorEvent::SendImmediately => {
+                self.submit_prompt(window, cx)
+            }
+            MessageEditorEvent::Cancel if self.approval.is_some() => self.deny_send(cx),
+            MessageEditorEvent::Cancel if self.pane != OrbitPane::Conversation => {
+                self.pane = OrbitPane::Conversation;
+                cx.notify();
+            }
+            MessageEditorEvent::Cancel => self.cancel(cx),
+            MessageEditorEvent::Edited
+            | MessageEditorEvent::Focus
+            | MessageEditorEvent::LostFocus => cx.notify(),
+            _ => {}
+        }
+    }
+
+    fn selected(&self) -> Option<&AgentSessionReadModel> {
+        let snapshot = self.snapshot.as_ref()?;
+        let id = snapshot.selected_session?;
+        snapshot.sessions.iter().find(|session| session.id == id)
+    }
+
+    fn models(&self) -> &[orbit_models::ModelRecord] {
+        self.snapshot
+            .as_ref()
+            .map_or(&[], |snapshot| &snapshot.models)
+    }
+
+    fn preferred(&self) -> Option<&orbit_models::ModelRecord> {
+        let key = self.selected()?.preferred_model.as_ref()?;
+        self.models().iter().find(|record| &record.key == key)
+    }
+
+    fn active_task(&self) -> Option<&orbit_tasks::TaskReadModel> {
+        let id = self.selected()?.active_task?;
+        self.snapshot
+            .as_ref()?
+            .task_queue
+            .tasks
+            .iter()
+            .find(|task| task.id == id)
+    }
+
+    fn lifecycle(&self) -> Option<orbit_models::RequestLifecycle> {
+        self.selected()?.latest_request.map(|(_, state)| state)
+    }
+
+    fn running(&self) -> bool {
+        self.lifecycle().is_some_and(|state| !state.is_terminal())
+    }
+
+    fn changes(&self) -> impl Iterator<Item = &orbit_agent::ChangeRecord> {
+        let selected = self.selected().map(|session| session.id.0);
+        self.snapshot
+            .iter()
+            .flat_map(|snapshot| &snapshot.changes)
+            .filter(move |change| Some(change.session_id) == selected)
+    }
+
+    fn refresh_from_runtime(
+        &mut self,
+        read_model: RuntimeReadModel,
+        events: &[RuntimeEvent],
+        cx: &mut Context<Self>,
+    ) {
+        let switched = self.selected().map(|s| s.id) != read_model.selected_session;
+        let near_end = self.transcript.max_offset().y + self.transcript.offset().y <= px(24.);
+        let updated = events.iter().any(|event| match event {
+            RuntimeEvent::TurnUpdated { session_id, .. } => {
+                Some(*session_id) == read_model.selected_session
+            }
+            RuntimeEvent::StreamText { .. }
+            | RuntimeEvent::RequestLifecycle { .. }
+            | RuntimeEvent::TaskUpdated { .. }
+            | RuntimeEvent::PermissionDecision { .. }
+            | RuntimeEvent::ToolCompleted { .. } => true,
+            _ => false,
+        });
+        if switched || (near_end && updated) {
+            self.transcript.scroll_to_bottom();
+        }
+        if switched {
+            self.pane = OrbitPane::Conversation;
+            self.status.clear();
+            self.diagnostics_attempt = None;
+            self.diagnostics_result = None;
+        }
+        self.snapshot = Some(read_model);
+        if let Some((id, _)) = &self.diagnostics_result
+            && !self
+                .selected()
+                .is_some_and(|s| s.files.iter().any(|(item, _)| item == id))
+        {
+            self.diagnostics_result = None;
+        }
+        if let Some(approval) = &self.approval
+            && self.dispatch_target(approval.turn_id).as_ref() != Some(approval)
+        {
+            self.approval = None;
+            self.status = "Send cancelled. Review the updated session.".into();
+        }
+        if events
+            .iter()
+            .any(|event| matches!(event, RuntimeEvent::Error { .. }))
+        {
+            self.status = "Runtime error. Check the request and model status.".into();
+        }
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        match self.runtime.inspect() {
+            Ok(read_model) => self.refresh_from_runtime(read_model, &[], cx),
+            Err(_) => {
+                self.status = "Runtime unavailable. Refresh to reconnect.".into();
+                self.approval = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, command: RuntimeCommand, cx: &mut Context<Self>) {
+        if self.command_pending || self.approval.is_some() {
+            return;
+        }
+        self.status = match self.runtime.execute(command) {
+            Ok(_) => {
+                self.pane = OrbitPane::Conversation;
+                String::new()
+            }
+            Err(error) => format!("Action unavailable: {error}"),
+        };
+        self.refresh(cx);
+    }
+
+    fn set_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
+        let command = match self.selected() {
+            Some(session) => RuntimeCommand::SetMode {
+                session_id: session.id,
+                mode,
+            },
+            None => RuntimeCommand::CreateSession { mode },
+        };
+        self.run(command, cx);
+    }
+
+    fn ensure_session(&mut self, cx: &mut Context<Self>) -> Result<AgentSessionId> {
+        if let Some(session) = self.selected() {
+            return Ok(session.id);
+        }
+        let RuntimeCommandResult::SessionCreated { session_id } =
+            self.runtime.execute(RuntimeCommand::CreateSession {
+                mode: AgentMode::Agent,
+            })?
+        else {
+            return Err(anyhow!("Could not create a session."));
+        };
+        self.refresh(cx);
+        Ok(session_id)
+    }
+
+    fn submit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command_pending
+            || self.approval.is_some()
+            || self.running()
+            || self.composer_session != self.selected().map(|s| s.id)
+            || self.composer.read(cx).is_empty(cx)
+        {
+            return;
+        }
+        let result = (|| -> Result<_> {
+            let project = self.project.upgrade().context("Project closed")?;
+            let (prompt, files) = self.composer.read(cx).orbit_prompt(project.read(cx), cx)?;
+            let session_id = self.ensure_session(cx)?;
+            for path in files {
+                self.attach_path(session_id, &path)?;
+            }
+            let RuntimeCommandResult::PromptAccepted { turn_id, .. } =
+                self.runtime.execute(RuntimeCommand::SubmitPrompt {
+                    session_id: Some(session_id),
+                    prompt,
+                    now_ms: orbit_now_ms(),
+                })?
+            else {
+                return Err(anyhow!("Prompt was not accepted."));
+            };
+            Ok(turn_id)
+        })();
+        self.refresh(cx);
+        match result {
+            Ok(turn_id) => {
+                self.pane = OrbitPane::Conversation;
+                self.transcript.scroll_to_bottom();
+                self.composer
+                    .update(cx, |composer, cx| composer.clear(window, cx));
+                self.status.clear();
+                if self.selected().is_some_and(|s| s.mode == AgentMode::Agent) {
+                    self.approval = self.dispatch_target(turn_id);
+                }
+            }
+            Err(error) => self.status = format!("Draft retained. {error}"),
+        }
+        cx.notify();
+    }
+
+    fn attach_path(&self, session_id: AgentSessionId, path: &ProjectPath) -> Result<()> {
+        use orbit_agent::{
+            ContextItem, ContextPayload, ContextProvenance, ContextRequirement, FileReference,
+            TokenCount,
+        };
+        let relative = path.path.as_unix_str();
+        let item = ContextItem::new(
+            format!("file:{:?}:{relative}", path.worktree_id),
+            ContextPayload::FileReference(
+                FileReference::new(relative, None)
+                    .map_err(|_| anyhow!("Invalid workspace file"))?,
+            ),
+            ContextRequirement::Required,
+            90,
+            90,
+            TokenCount::Estimated(relative.len() as u64),
+            ContextProvenance::new(format!("worktree:{:?}", path.worktree_id), None)?,
+        )?;
+        if self
+            .selected()
+            .is_some_and(|s| s.files.iter().any(|(id, _)| *id == item.id))
+        {
+            return Ok(());
+        }
+        self.runtime
+            .execute(RuntimeCommand::AttachContext { session_id, item })?;
+        Ok(())
+    }
+
+    fn attach_file(&mut self, cx: &mut Context<Self>) {
+        let result = (|| -> Result<()> {
+            let path = self
+                .workspace
+                .upgrade()
+                .and_then(|workspace| workspace.read(cx).active_item(cx))
+                .and_then(|item| item.project_path(cx))
+                .context("Open a workspace file first.")?;
+            let session_id = self.ensure_session(cx)?;
+            self.attach_path(session_id, &path)
+        })();
+        self.refresh(cx);
+        match result {
+            Ok(()) => {
+                self.status.clear();
+                self.pane = OrbitPane::Context;
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+        cx.notify();
+    }
+
+    fn dispatch_target(&self, turn_id: orbit_agent::AgentTurnId) -> Option<OrbitDispatch> {
+        let session = self.selected()?;
+        let model = self.preferred()?;
+        let turn = session.turns.iter().find(|turn| turn.id == turn_id)?;
+        if self.running()
+            || !matches!(session.mode, AgentMode::Agent | AgentMode::Queue)
+            || orbit_model_issue(model).is_some()
+            || !orbit_turn_queued(turn)
+        {
+            return None;
+        }
+        Some(OrbitDispatch {
+            session_id: session.id,
+            turn_id,
+            mode: session.mode,
+            model: model.key.clone(),
+            files: session.files.clone(),
+        })
+    }
+
+    fn deny_send(&mut self, cx: &mut Context<Self>) {
+        self.approval = None;
+        self.status = "Not sent. The saved turn stays in this session.".into();
+        cx.notify();
+    }
+
+    fn approve_send(&mut self, expected: &OrbitDispatch, cx: &mut Context<Self>) {
+        if self.approval.as_ref() != Some(expected) || self.command_pending {
+            return;
+        }
+        self.approval = None;
+        let Ok(snapshot) = self.runtime.inspect() else {
+            self.status = "Cannot verify the session. Nothing sent.".into();
+            cx.notify();
+            return;
+        };
+        self.refresh_from_runtime(snapshot, &[], cx);
+        if self.dispatch_target(expected.turn_id).as_ref() != Some(expected) {
+            self.status = "Session changed. Nothing sent.".into();
+            return;
+        }
+        self.execute_request(
+            RuntimeCommand::DispatchTurn {
+                session_id: expected.session_id,
+                turn_id: expected.turn_id,
+                model: expected.model.clone(),
+                now_ms: orbit_now_ms(),
+            },
+            cx,
+        );
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.command_pending
+            || !self.running()
+            || self
+                .active_task()
+                .is_some_and(|task| task.cancellation_pending)
+        {
+            return;
+        }
+        let Some(session) = self.selected() else {
+            return;
+        };
+        let Some((request_id, _)) = session.latest_request else {
+            return;
+        };
+        self.execute_request(
+            RuntimeCommand::CancelSessionRequest {
+                session_id: session.id,
+                request_id,
+                now_ms: orbit_now_ms(),
+            },
+            cx,
+        );
+    }
+
+    fn execute_request(&mut self, command: RuntimeCommand, cx: &mut Context<Self>) {
+        let session_id = self.selected().map(|s| s.id);
+        let Ok(ticket) = self.runtime.command(command) else {
+            self.status = "Runtime busy. Try again.".into();
+            cx.notify();
+            return;
+        };
+        self.command_pending = true;
+        self.status.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { ticket.wait() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.command_pending = false;
+                this.refresh(cx);
+                if this.selected().map(|s| s.id) == session_id {
+                    if let (
+                        Some(session_id),
+                        Ok(RuntimeCommandResult::TaskStarted {
+                            task_id,
+                            attempt,
+                            request,
+                            ..
+                        }),
+                    ) = (session_id, &result)
+                        && attempt.task_id == *task_id
+                    {
+                        this.diagnostics_attempt = Some((session_id, request.request_id, *attempt));
+                        this.diagnostics_result = None;
+                    }
+                    this.status = match result {
+                        Ok(
+                            RuntimeCommandResult::TaskStarted { .. }
+                            | RuntimeCommandResult::CancellationRequested { .. },
+                        ) => "",
+                        Ok(RuntimeCommandResult::TaskWaiting { .. }) => "Waiting for quota",
+                        _ => "Request unavailable. Check authorization, quota and task state.",
+                    }
+                    .into();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl OrbitConversationView {
+    fn toggle_pane(&mut self, pane: OrbitPane, cx: &mut Context<Self>) {
+        self.pane = if self.pane == pane {
+            OrbitPane::Conversation
+        } else {
+            pane
+        };
+        cx.notify();
+    }
+
+    fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sessions = self
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| &snapshot.sessions)
+            .rev();
+        v_flex()
+            .id("orbit-history-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .child(Label::new("Session history").color(Color::Muted))
+            .when(
+                self.snapshot.as_ref().is_none_or(|s| s.sessions.is_empty()),
+                |view| view.child(Label::new("No saved sessions")),
+            )
+            .children(sessions.map(|session| {
+                let id = session.id;
+                let active = Some(id) == self.composer_session;
+                let preview = session
+                    .turns
+                    .last()
+                    .map(|turn| turn.prompt.split_whitespace().take(14).join(" "))
+                    .unwrap_or_else(|| "Empty session".into());
+                let counts = format!(
+                    "{:?} · {} turns{}",
+                    session.mode,
+                    session.turn_count,
+                    if self.drafts.contains_key(&id)
+                        || (active && !self.composer.read(cx).is_empty(cx))
+                    {
+                        " · Draft"
+                    } else {
+                        ""
+                    }
+                );
+                v_flex()
+                    .flex_none()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().colors().elevated_surface_background)
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(
+                                Button::new(("orbit-session", id.0), format!("Session {}", id.0))
+                                    .toggle_state(active)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run(
+                                            RuntimeCommand::SelectSession { session_id: id },
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Label::new(counts)
+                                    .color(Color::Muted)
+                                    .size(LabelSize::Small),
+                            ),
+                    )
+                    .child(Label::new(preview).truncate())
+            }))
+            .into_any_element()
+    }
+
+    fn render_models(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.selected();
+        v_flex()
+            .id("orbit-model-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .child(Label::new("Session model · Zero Cost Lock").color(Color::Muted))
+            .when(self.models().is_empty(), |view| {
+                view.child(
+                    div()
+                        .whitespace_normal()
+                        .child("No model available. Open Manage to check provider access."),
+                )
+            })
+            .children(self.models().iter().enumerate().map(|(index, model)| {
+                let key = model.key.clone();
+                let active = selected.and_then(|s| s.preferred_model.as_ref()) == Some(&key);
+                let issue = orbit_model_issue(model);
+                let detail = if model.metadata_provenance == "offline-fixture" {
+                    "Offline fixture".to_owned()
+                } else {
+                    format!("{:?} · {:?}", model.availability, model.cost)
+                };
+                v_flex()
+                    .flex_none()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().colors().elevated_surface_background)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Label::new(model.display_name.clone()).flex_1().truncate())
+                            .child(
+                                Button::new(
+                                    ("orbit-prefer-model", index),
+                                    if active { "Clear" } else { "Select" },
+                                )
+                                .toggle_state(active)
+                                .disabled(!active && issue.is_some())
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| match this.ensure_session(cx) {
+                                        Ok(session_id) => this.run(
+                                            RuntimeCommand::PreferModel {
+                                                session_id,
+                                                model: (!active).then(|| key.clone()),
+                                            },
+                                            cx,
+                                        ),
+                                        Err(error) => {
+                                            this.status = error.to_string();
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .whitespace_normal()
+                            .child(model.key.to_string()),
+                    )
+                    .child(
+                        Label::new(detail)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .when_some(issue, |view, issue| {
+                        view.child(
+                            Label::new(issue)
+                                .size(LabelSize::Small)
+                                .color(Color::Warning),
+                        )
+                    })
+            }))
+            .into_any_element()
+    }
+
+    fn diagnostics_allowed(
+        snapshot: &RuntimeReadModel,
+        session_id: AgentSessionId,
+        request_id: orbit_models::RequestId,
+        attempt: orbit_tasks::ExecutionAttemptId,
+    ) -> bool {
+        snapshot.selected_session == Some(session_id)
+            && snapshot.task_queue.active_task == Some(attempt.task_id)
+            && snapshot.sessions.iter().any(|session| {
+                session.id == session_id
+                    && matches!(session.mode, AgentMode::Agent | AgentMode::Queue)
+                    && session.active_task == Some(attempt.task_id)
+                    && session
+                        .latest_request
+                        .is_some_and(|(id, state)| id == request_id && !state.is_terminal())
+            })
+            && snapshot.task_queue.tasks.iter().any(|task| {
+                task.id == attempt.task_id
+                    && task.active
+                    && task.state == orbit_tasks::TaskState::Running
+                    && !task.cancellation_pending
+                    && !task.reconciliation_required
+            })
+    }
+
+    fn diagnostics_path(
+        &self,
+        item_id: &orbit_agent::ContextItemId,
+        relative: &str,
+        check_matches: bool,
+        cx: &App,
+    ) -> Option<(PathBuf, String)> {
+        let root = util::paths::SanitizedPath::new(self.review_root.as_deref()?).as_path();
+        if !root.is_absolute()
+            || relative.chars().any(char::is_control)
+            || relative.contains(['\\', ':', '*', '?', '[', ']', '{', '}'])
+            || relative.split('/').any(|part| {
+                let name = part.to_ascii_lowercase();
+                part.is_empty()
+                    || part.starts_with('.')
+                    || part.ends_with(['.', ' '])
+                    || name.contains("credential")
+                    || name.contains("secret")
+                    || matches!(name.as_str(), "id_rsa" | "id_ed25519")
+                    || name.ends_with(".pem")
+                    || name.ends_with(".key")
+            })
+        {
+            return None;
+        }
+        let project = self.project.upgrade()?;
+        let project = project.read(cx);
+        let target = root.join(relative);
+        if !project.is_local() || !target.starts_with(root) {
+            return None;
+        }
+        let path = project.find_project_path(&target, cx)?;
+        if path.path.as_unix_str() != relative
+            || item_id.as_str() != format!("file:{:?}:{relative}", path.worktree_id)
+            || !project.entry_for_path(&path, cx)?.is_file()
+        {
+            return None;
+        }
+        let tree = project.worktree_for_id(path.worktree_id, cx)?;
+        let tree = tree.read(cx);
+        if !tree.is_local() || tree.abs_path().as_ref() != root {
+            return None;
+        }
+        for ancestor in path.path.ancestors() {
+            let entry = tree.entry_for_path(ancestor)?;
+            if entry.is_external
+                || entry.canonical_path.is_some()
+                || entry.is_private
+                || entry.is_fifo
+                || entry.is_ignored
+                || entry.is_hidden
+            {
+                return None;
+            }
+        }
+        if check_matches {
+            let matcher = PathMatcher::new([relative], project.path_style(cx)).ok()?;
+            for (other, _, _) in project.diagnostic_summaries(false, cx) {
+                if other != path {
+                    let other_tree = project.worktree_for_id(other.worktree_id, cx)?;
+                    let full = other_tree.read(cx).root_name().join(&other.path);
+                    if matcher.is_match(&full) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some((
+            target,
+            tree.root_name().join(&path.path).as_unix_str().to_owned(),
+        ))
+    }
+
+    fn diagnostics_output(result: ToolResult, display_path: &str) -> String {
+        if result.outcome != ToolOutcome::Success {
+            return match result.outcome {
+                ToolOutcome::Unavailable => "Diagnostics unavailable in this runtime.".into(),
+                other => format!("Diagnostics · {other:?}"),
+            };
+        }
+        let ToolValue::Diagnostics(records) = result.value else {
+            return "Diagnostics unavailable · unexpected tool response.".into();
+        };
+        if records
+            .iter()
+            .any(|record| record.path.replace('\\', "/") != display_path)
+        {
+            return "Diagnostics withheld · file scope mismatch.".into();
+        }
+        if records.is_empty() {
+            return "No errors or warnings returned.".into();
+        }
+        let mut lines = vec![format!("{} diagnostics", records.len())];
+        for record in records.iter().take(20) {
+            let message: String = record.message.chars().take(512).collect();
+            lines.push(format!(
+                "{}:{} · {} · {message}",
+                record.start_line.saturating_add(1),
+                record.start_column.saturating_add(1),
+                record.severity
+            ));
+        }
+        if records.len() > 20 {
+            lines.push(format!("{} more in the editor", records.len() - 20));
+        }
+        lines.join("\n")
+    }
+
+    fn decide_diagnostics(
+        &mut self,
+        item_id: orbit_agent::ContextItemId,
+        relative: String,
+        expected: orbit_tasks::ExecutionAttemptId,
+        allow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use orbit_agent::{ActionId, ApprovalId, PermissionDecision, ToolRequest};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if self.diagnostics_busy || self.command_pending || self.approval.is_some() {
+            return;
+        }
+        let Some((session_id, request_id, attempt)) = self.diagnostics_attempt else {
+            return;
+        };
+        let Some(root) = self.review_root.clone() else {
+            return;
+        };
+        let Some((target, display_path)) = self.diagnostics_path(&item_id, &relative, false, cx)
+        else {
+            self.diagnostics_result = Some((
+                item_id,
+                "Unavailable · file is missing, private or outside the exact workspace scope."
+                    .into(),
+            ));
+            cx.notify();
+            return;
+        };
+        if expected != attempt {
+            return;
+        }
+        let operation = ToolOperation::InspectDiagnostics {
+            path: target.clone(),
+        };
+        let now = orbit_now_ms();
+        let identity = format!(
+            "diagnostics-{}-{}-{now}-{}",
+            attempt.task_id.0,
+            attempt.sequence,
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let Ok(action_id) = ActionId::new(identity.clone()) else {
+            return;
+        };
+        let Ok(request) = ToolRequest::new(
+            attempt.task_id,
+            attempt,
+            action_id,
+            root.clone(),
+            operation.kind(),
+            operation.target(),
+        ) else {
+            return;
+        };
+        let client = self.runtime.clone();
+        self.diagnostics_busy = true;
+        self.diagnostics_result = Some((item_id.clone(), "Checking diagnostic scope…".into()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome: Result<String, &'static str> = async {
+                let verify = async |cx: &mut gpui::AsyncApp| -> Result<u64, &'static str> {
+                    let reader = client.clone();
+                    let snapshot = cx
+                        .background_spawn(async move { reader.inspect() })
+                        .await
+                        .map_err(|_| "Diagnostics unavailable · runtime busy.")?;
+                    if !Self::diagnostics_allowed(&snapshot, session_id, request_id, attempt)
+                        || !snapshot.sessions.iter().any(|session| {
+                            session.id == session_id
+                                && session
+                                    .files
+                                    .iter()
+                                    .any(|(id, path)| id == &item_id && path == &relative)
+                        })
+                    {
+                        return Err("Diagnostics cancelled · session, task or file changed.");
+                    }
+                    let valid = this
+                        .update(cx, |view, cx| {
+                            view.diagnostics_attempt == Some((session_id, request_id, attempt))
+                                && view.review_root.as_ref() == Some(&root)
+                                && !view.command_pending
+                                && view
+                                    .diagnostics_path(&item_id, &relative, true, cx)
+                                    .is_some_and(|(path, display)| {
+                                        path == target && display == display_path
+                                    })
+                        })
+                        .unwrap_or(false);
+                    if !valid {
+                        return Err("Diagnostics cancelled · file or task scope changed.");
+                    }
+                    let expires_at_ms = now.saturating_add(5000);
+                    let now_ms = orbit_now_ms();
+                    if now_ms < now || now_ms >= expires_at_ms {
+                        return Err("Diagnostics decision expired. Try again.");
+                    }
+                    Ok(now_ms)
+                };
+                let now_ms = verify(cx).await?;
+                let worker = client.clone();
+                if !allow {
+                    let command = RuntimeCommand::DenyAction { request, now_ms };
+                    return match cx
+                        .background_spawn(async move { worker.execute(command) })
+                        .await
+                    {
+                        Ok(RuntimeCommandResult::PermissionChecked {
+                            decision: PermissionDecision::Deny,
+                            ..
+                        }) => Ok("Diagnostics denied. Tool not run.".into()),
+                        _ => Err("Denial not confirmed. Tool not run."),
+                    };
+                }
+                let approval_id =
+                    ApprovalId::new(identity).map_err(|_| "Invalid approval identity.")?;
+                let command = RuntimeCommand::ApproveAction {
+                    request: request.clone(),
+                    approval_id: approval_id.clone(),
+                    expires_at_ms: now.saturating_add(5000),
+                    now_ms,
+                };
+                match cx
+                    .background_spawn(async move { worker.execute(command) })
+                    .await
+                {
+                    Ok(RuntimeCommandResult::PermissionChecked {
+                        decision: PermissionDecision::Allow,
+                        reason: orbit_agent::PermissionReason::ExplicitApproval,
+                    }) => {}
+                    Ok(RuntimeCommandResult::PermissionChecked {
+                        decision: PermissionDecision::Deny,
+                        ..
+                    }) => {
+                        return Err("Runtime denied diagnostics. Tool not run.");
+                    }
+                    _ => return Err("Approval not confirmed. Tool not run."),
+                }
+                let now_ms = verify(cx).await?;
+                let command = RuntimeCommand::ExecuteTool {
+                    request: request.clone(),
+                    approval_id: Some(approval_id),
+                    operation,
+                    now_ms,
+                };
+                let worker = client.clone();
+                match cx
+                    .background_spawn(async move { worker.execute(command) })
+                    .await
+                {
+                    Ok(RuntimeCommandResult::ToolExecuted {
+                        task_id,
+                        action_id,
+                        result,
+                    }) if task_id == attempt.task_id && action_id == request.action_id => {
+                        Ok(Self::diagnostics_output(result, &display_path))
+                    }
+                    _ => Err("Diagnostics outcome unknown. No automatic retry."),
+                }
+            }
+            .await;
+            let _ = this.update(cx, |view, cx| {
+                view.diagnostics_busy = false;
+                if view.diagnostics_attempt == Some((session_id, request_id, attempt))
+                    && view.selected().is_some_and(|session| {
+                        session.id == session_id
+                            && session
+                                .files
+                                .iter()
+                                .any(|(id, path)| id == &item_id && path == &relative)
+                    })
+                {
+                    view.diagnostics_result = Some((item_id, outcome.unwrap_or_else(String::from)));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_context(&self, cx: &mut Context<Self>) -> AnyElement {
+        let files = self.selected().into_iter().flat_map(|session| {
+            session
+                .files
+                .iter()
+                .enumerate()
+                .map(move |(index, (id, path))| (session.id, index, id.clone(), path))
+        });
+        let attempt = self
+            .diagnostics_attempt
+            .and_then(|(session_id, request_id, attempt)| {
+                let snapshot = self.snapshot.as_ref()?;
+                self.review_root.as_ref()?;
+                Self::diagnostics_allowed(snapshot, session_id, request_id, attempt)
+                    .then_some(attempt)
+            });
+        let locked = self.command_pending || self.diagnostics_busy || self.approval.is_some();
+        v_flex()
+            .id("orbit-file-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .child(Label::new("Session context").color(Color::Muted))
+            .child(div().whitespace_normal().child(
+                "File references persist across turns. Attach the active file or mention a workspace file with @.",
+            ))
+            .child(
+                Button::new("orbit-attach-file", "Attach active file")
+                    .disabled(self.running() || locked)
+                    .on_click(cx.listener(|this, _, _, cx| this.attach_file(cx))),
+            )
+            .when(attempt.is_none(), |view| view.child(
+                div().text_sm().text_color(Color::Muted.color(cx)).whitespace_normal()
+                    .child("Diagnostics unavailable. A running task started here and a scoped workspace file are required.")
+            ))
+            .children(files.map(|(session_id, index, item_id, path)| {
+                let remove_id = item_id.clone();
+                let scoped = attempt.filter(|_| self.diagnostics_path(&item_id, path, false, cx).is_some());
+                let output = self.diagnostics_result.as_ref().filter(|(id, _)| id == &item_id);
+                v_flex().flex_none().gap_1().p_2().rounded_md()
+                    .bg(cx.theme().colors().elevated_surface_background)
+                    .child(h_flex().gap_2()
+                        .child(div().flex_1().min_w_0().whitespace_normal().child(path.clone()))
+                        .child(Button::new(("orbit-remove-file", index), "Remove")
+                            .aria_label(format!("Remove {path}"))
+                            .disabled(self.running() || locked)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run(RuntimeCommand::RemoveContext { session_id, item_id: remove_id.clone() }, cx);
+                                this.pane = OrbitPane::Context;
+                            }))))
+                    .when(attempt.is_some() && scoped.is_none(), |view| {
+                        view.child(Label::new("Diagnostics unavailable for this file").color(Color::Muted).size(LabelSize::Small))
+                    })
+                    .when_some(scoped, |view, attempt| {
+                        let deny_id = item_id.clone();
+                        let deny_path = path.clone();
+                        let allow_path = path.clone();
+                        view.child(div().text_sm().whitespace_normal().child(format!(
+                            "Read diagnostics for this file? Task {} · attempt {}", attempt.task_id.0, attempt.sequence
+                        )))
+                        .child(h_flex().gap_2()
+                            .child(Button::new(("orbit-diagnostics-deny", index), "Deny")
+                                .aria_label(format!("Deny diagnostics for {path}"))
+                                .disabled(locked)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.decide_diagnostics(deny_id.clone(), deny_path.clone(), attempt, false, cx);
+                                })))
+                            .child(Button::new(("orbit-diagnostics-allow", index), "Allow once")
+                                .aria_label(format!("Allow reading diagnostics once for {path}"))
+                                .disabled(locked)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.decide_diagnostics(item_id.clone(), allow_path.clone(), attempt, true, cx);
+                                }))))
+                    })
+                    .when_some(output, |view, (_, text)| {
+                        view.child(div().whitespace_normal().text_sm().child(text.clone()))
+                    })
+            })).into_any_element()
+    }
+
+    fn open_change(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(change) = self.changes().find(|change| change.id == id).cloned() else {
+            return;
+        };
+        let (Some(project), Some(root)) = (self.project.upgrade(), self.review_root.clone()) else {
+            return;
+        };
+        let pane = crate::agent_diff::OrbitDiffPane::deploy(
+            change,
+            project,
+            self.workspace.clone(),
+            self.runtime.clone(),
+            root,
+            window,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if pane.await.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    this.status = "Native diff unavailable for this file.".into();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn render_change(&self, change: &orbit_agent::ChangeRecord, cx: &mut Context<Self>) -> Div {
+        let id = change.id;
+        let available = self.review_root.is_some()
+            && (change.kind == orbit_agent::ChangeKind::Added || change.original_content.is_some());
+        v_flex()
+            .flex_none()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().colors().border_variant)
+            .child(div().whitespace_normal().child(change.path.clone()))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Label::new(format!(
+                            "{} · {:?} · {:?}",
+                            change.turn_id, change.kind, change.disposition
+                        ))
+                        .flex_1()
+                        .truncate()
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .child(
+                        Button::new(
+                            ("orbit-review", id),
+                            if available {
+                                "Open diff"
+                            } else {
+                                "Unavailable"
+                            },
+                        )
+                        .aria_label(format!("Review {}", change.path))
+                        .disabled(!available)
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.open_change(id, window, cx)
+                            }),
+                        ),
+                    ),
+            )
+    }
+
+    fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("orbit-change-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .child(Label::new("Review changes").color(Color::Muted))
+            .when(self.changes().next().is_none(), |view| {
+                view.child(Label::new("No changes in this session"))
+            })
+            .children(self.changes().map(|change| self.render_change(change, cx)))
+            .into_any_element()
+    }
+
+    fn render_turn(&self, turn: &orbit_agent::AgentTurnReadModel, cx: &mut Context<Self>) -> Div {
+        let id = turn.id;
+        let can_send = !self.command_pending
+            && self.approval.is_none()
+            && orbit_turn_queued(turn)
+            && self.dispatch_target(id).is_some();
+        let can_copy = !turn.response.is_empty();
+        v_flex()
+            .w_full()
+            .flex_none()
+            .gap_2()
+            .py_2()
+            .child(
+                v_flex()
+                    .ml_3()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().colors().elevated_surface_background)
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(
+                                Label::new(format!("You · {}", id.0))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            )
+                            .when(can_send, |row| {
+                                row.child(
+                                    Button::new(("orbit-dispatch", id.0), "Send…")
+                                        .label_size(LabelSize::Small)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.approval = this.dispatch_target(id);
+                                            this.status.clear();
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .whitespace_normal()
+                            .child(turn.prompt.clone()),
+                    ),
+            )
+            .when(!turn.activity.is_empty(), |view| {
+                view.child(
+                    v_flex()
+                        .gap_1()
+                        .ml_1()
+                        .pl_2()
+                        .border_l_1()
+                        .border_color(cx.theme().colors().border_variant)
+                        .children(turn.activity.iter().map(|line| {
+                            let color = if line.contains("RequireApproval")
+                                || line.contains("WaitingApproval")
+                            {
+                                Color::Warning
+                            } else if line.contains("Denied")
+                                || line.contains("Deny")
+                                || line.contains("Failed")
+                            {
+                                Color::Error
+                            } else {
+                                Color::Muted
+                            };
+                            div()
+                                .text_sm()
+                                .text_color(color.color(cx))
+                                .whitespace_normal()
+                                .child(line.clone())
+                        })),
+                )
+            })
+            .when(can_copy, |view| {
+                view.child(
+                    h_flex()
+                        .justify_between()
+                        .child(
+                            Label::new("Orbit")
+                                .color(Color::Accent)
+                                .size(LabelSize::Small),
+                        )
+                        .child(
+                            Button::new(("orbit-copy-response", id.0), "Copy")
+                                .label_size(LabelSize::Small)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(turn) = this.selected().and_then(|session| {
+                                        session.turns.iter().find(|turn| turn.id == id)
+                                    }) {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            turn.response.clone(),
+                                        ));
+                                    }
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .child(turn.response.clone()),
+                )
+            })
+            .when(!can_copy && turn.activity.is_empty(), |view| {
+                view.child(
+                    Label::new("Saved locally")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+            })
+            .children(
+                self.changes()
+                    .filter(|change| change.turn_id == id.0)
+                    .map(|change| self.render_change(change, cx)),
+            )
+    }
+
+    fn render_transcript(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.selected();
+        let turns = selected.into_iter().flat_map(|session| &session.turns);
+        v_flex().id("orbit-transcript").flex_1().min_h_0().px_2().gap_1()
+            .track_scroll(&self.transcript).overflow_y_scroll()
+            .when(selected.is_none_or(|s| s.turns.is_empty()), |view| {
+                let hint = match selected.map(|s| s.mode).unwrap_or(AgentMode::Agent) {
+                    AgentMode::Ask => "Save a question locally. Switch to Agent to send a new task.",
+                    AgentMode::Plan => "Outline a task here. Switch to Agent or Queue when you want to run it.",
+                    AgentMode::Queue => "Queue a task, then choose Send on the turn you want to run.",
+                    AgentMode::Agent => "Describe a task and add workspace files with @. Review the model before sending.",
+                };
+                view.child(v_flex().flex_none().gap_2().p_3()
+                    .child(Label::new("Start a conversation").color(Color::Accent))
+                    .child(div().whitespace_normal().child(hint)))
+            })
+            .children(turns.map(|turn| self.render_turn(turn, cx)))
+            .when_some(self.active_task(), |view, task| {
+                view.child(v_flex().flex_none().p_2().gap_1().rounded_md()
+                    .bg(cx.theme().colors().toolbar_background)
+                    .child(Label::new(format!("Task {} · {:?}", task.id.0, task.state)))
+                    .child(Label::new(task.title.clone()).size(LabelSize::Small).truncate())
+                    .when(task.dependency_count > 0, |view| view.child(
+                        Label::new(format!("Dependencies {}/{}", task.completed_dependency_count, task.dependency_count)).color(Color::Muted)
+                    ))
+                    .when(task.state == orbit_tasks::TaskState::WaitingApproval, |view| view.child(
+                        div().text_sm().text_color(Color::Warning.color(cx)).whitespace_normal()
+                            .child("Waiting for tool approval. The runtime has not supplied an actionable request.")
+                    ))
+                    .children(self.snapshot.iter().flat_map(|snapshot| &snapshot.permission_audits)
+                        .filter(|audit| audit.task_id == task.id)
+                        .map(|audit| div().text_sm().whitespace_normal().child(
+                            format!("{} · {:?} · {:?}", audit.action_id.as_str(), audit.decision, audit.reason)
+                        ))))
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for OrbitConversationView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_composer(window, cx);
+        let selected = self.selected();
+        let mode = selected.map_or(AgentMode::Agent, |session| session.mode);
+        let running = self.running();
+        let locked = self.command_pending || self.approval.is_some() || running;
+        let stopping = self
+            .active_task()
+            .is_some_and(|task| task.cancellation_pending);
+        let (activity, color) = if stopping {
+            ("Stopping", Color::Warning)
+        } else if self.approval.is_some() {
+            ("Review send", Color::Warning)
+        } else if self
+            .active_task()
+            .is_some_and(|task| task.state == orbit_tasks::TaskState::WaitingApproval)
+        {
+            ("Approval needed", Color::Warning)
+        } else if self
+            .active_task()
+            .is_some_and(|task| task.state == orbit_tasks::TaskState::WaitingQuota)
+        {
+            ("Waiting for quota", Color::Warning)
+        } else {
+            orbit_activity(self.lifecycle())
+        };
+        let preferred = self.preferred();
+        let model_label = match preferred {
+            Some(model) if model.metadata_provenance == "offline-fixture" => {
+                format!("Fixture · {}", model.display_name)
+            }
+            Some(model) => model.display_name.clone(),
+            None if selected.is_some_and(|s| s.preferred_model.is_some()) => {
+                "Model unavailable".into()
+            }
+            None if self.models().is_empty() => "No model".into(),
+            None => "Select model".into(),
+        };
+        let submit_label = match mode {
+            AgentMode::Queue => "Queue",
+            AgentMode::Plan => "Save plan",
+            AgentMode::Agent
+                if preferred.is_some_and(|model| orbit_model_issue(model).is_none()) =>
+            {
+                "Send…"
+            }
+            _ => "Save locally",
+        };
+        let session_title =
+            selected.map_or_else(|| "History".to_owned(), |s| format!("Session {}", s.id.0));
+        let files = selected.map_or(0, |s| s.files.len());
+        let changes = self.changes().count();
+        let content = match self.pane {
+            OrbitPane::Conversation => self.render_transcript(cx),
+            OrbitPane::History => self.render_history(cx),
+            OrbitPane::Models => self.render_models(cx),
+            OrbitPane::Context => self.render_context(cx),
+            OrbitPane::Changes => self.render_changes(cx),
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .w_full()
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .flex_none()
+                    .justify_between()
+                    .child(
+                        Button::new("orbit-session-history", session_title)
+                            .label_size(LabelSize::Small)
+                            .aria_label("Session history")
+                            .toggle_state(self.pane == OrbitPane::History)
+                            .disabled(locked)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_pane(OrbitPane::History, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("orbit-review-changes", format!("Review ({changes})"))
+                            .label_size(LabelSize::Small)
+                            .aria_label("Review changes")
+                            .toggle_state(self.pane == OrbitPane::Changes)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_pane(OrbitPane::Changes, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("orbit-session-new-top", "+ New")
+                            .aria_label("New session")
+                            .label_size(LabelSize::Small)
+                            .disabled(locked)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run(
+                                    RuntimeCommand::CreateSession {
+                                        mode: AgentMode::Agent,
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .justify_between()
+                    .px_2()
+                    .pb_1()
+                    .border_b_1()
+                    .border_color(cx.theme().colors().border_variant)
+                    .children(OrbitWorkspaceMode::ALL.into_iter().enumerate().map(
+                        |(index, choice)| {
+                            let value = match choice {
+                                OrbitWorkspaceMode::Ask => AgentMode::Ask,
+                                OrbitWorkspaceMode::Agent => AgentMode::Agent,
+                                OrbitWorkspaceMode::Plan => AgentMode::Plan,
+                                OrbitWorkspaceMode::Queue => AgentMode::Queue,
+                            };
+                            Button::new(("orbit-conversation-mode", index), choice.label())
+                                .label_size(LabelSize::Small)
+                                .toggle_state(value == mode)
+                                .disabled(locked)
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.set_mode(value, cx)),
+                                )
+                        },
+                    )),
+            )
+            .child(content)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .p_1()
+                    .gap_2()
+                    .mx_1()
+                    .child(div().size(px(8.)).rounded_full().bg(color.color(cx)))
+                    .child(
+                        Label::new(activity)
+                            .color(color)
+                            .size(LabelSize::Small)
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(
+                        Button::new(
+                            "orbit-latest",
+                            if self.pane == OrbitPane::Conversation {
+                                "Latest"
+                            } else {
+                                "Back to chat"
+                            },
+                        )
+                        .label_size(LabelSize::Small)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.pane == OrbitPane::Conversation {
+                                this.transcript.scroll_to_bottom();
+                            }
+                            this.pane = OrbitPane::Conversation;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .when(!self.status.is_empty(), |view| {
+                view.child(
+                    h_flex()
+                        .flex_none()
+                        .px_2()
+                        .gap_1()
+                        .child(
+                            Label::new(self.status.clone())
+                                .line_clamp(2)
+                                .size(LabelSize::Small)
+                                .flex_1(),
+                        )
+                        .child(
+                            Button::new("orbit-refresh", "Refresh")
+                                .label_size(LabelSize::Small)
+                                .disabled(self.command_pending)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.status.clear();
+                                    this.refresh(cx);
+                                })),
+                        ),
+                )
+            })
+            .when_some(self.approval.as_ref(), |view, approval| {
+                let expected = approval.clone();
+                let prompt = selected
+                    .and_then(|s| s.turns.iter().find(|turn| turn.id == approval.turn_id))
+                    .map(|turn| turn.prompt.clone())
+                    .unwrap_or_default();
+                view.child(
+                    v_flex()
+                        .flex_none()
+                        .m_2()
+                        .p_2()
+                        .gap_1()
+                        .rounded_md()
+                        .bg(cx.theme().colors().elevated_surface_background)
+                        .border_1()
+                        .border_color(Color::Warning.color(cx))
+                        .child(Label::new(format!(
+                            "Send turn {} · {} references",
+                            approval.turn_id.0, files
+                        )))
+                        .child(
+                            Label::new(prompt)
+                                .line_clamp(2)
+                                .color(Color::Muted)
+                                .size(LabelSize::Small),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .whitespace_normal()
+                                .child(approval.model.to_string()),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .justify_end()
+                                .child(
+                                    Button::new("orbit-deny-send", "Deny")
+                                        .on_click(cx.listener(|this, _, _, cx| this.deny_send(cx))),
+                                )
+                                .child(
+                                    Button::new("orbit-approve-send", "Send once")
+                                        .style(ButtonStyle::Filled)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.approve_send(&expected, cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when(self.approval.is_none(), |view| {
+                view.child(
+                    v_flex()
+                        .flex_none()
+                        .mx_2()
+                        .mb_2()
+                        .gap_1()
+                        .p_2()
+                        .rounded_md()
+                        .bg(cx.theme().colors().editor_background)
+                        .border_1()
+                        .border_color(
+                            if self.composer.focus_handle(cx).contains_focused(window, cx) {
+                                cx.theme().colors().border_focused
+                            } else {
+                                cx.theme().colors().border_variant
+                            },
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("orbit-model", model_label)
+                                        .aria_label("Choose session model")
+                                        .label_size(LabelSize::Small)
+                                        .truncate(true)
+                                        .disabled(locked)
+                                        .toggle_state(self.pane == OrbitPane::Models)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_pane(OrbitPane::Models, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("orbit-context", format!("Context ({files})"))
+                                        .label_size(LabelSize::Small)
+                                        .toggle_state(self.pane == OrbitPane::Context)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_pane(OrbitPane::Context, cx)
+                                        })),
+                                ),
+                        )
+                        .child(self.composer.clone())
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .gap_1()
+                                .child(
+                                    Button::new("orbit-attach-active", "+ File")
+                                        .label_size(LabelSize::Small)
+                                        .aria_label("Attach active workspace file")
+                                        .disabled(locked)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.attach_file(cx)),
+                                        ),
+                                )
+                                .when(running, |row| {
+                                    row.child(
+                                        Button::new("orbit-cancel", "Stop")
+                                            .color(Color::Error)
+                                            .style(ButtonStyle::Filled)
+                                            .disabled(stopping || self.command_pending)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.cancel(cx)),
+                                            ),
+                                    )
+                                })
+                                .when(!running, |row| {
+                                    row.child(
+                                        Button::new("orbit-send", submit_label)
+                                            .style(ButtonStyle::Filled)
+                                            .disabled(locked || self.composer.read(cx).is_empty(cx))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.submit_prompt(window, cx)
+                                            })),
+                                    )
+                                }),
+                        ),
+                )
+            })
+    }
+}
+
 pub struct AgentPanel {
     workspace: WeakEntity<Workspace>,
     /// Workspace id is used as a database key
@@ -1271,9 +3086,14 @@ pub struct AgentPanel {
     retained_thread_subscriptions: HashMap<ThreadId, Subscription>,
     last_context_source: Option<AgentContextSource>,
     orbit_workspace: OrbitAgentWorkspaceReadModel,
+    orbit_conversation: Entity<OrbitConversationView>,
     orbit_management: Entity<OrbitManagementPanel>,
     orbit_management_open: bool,
     orbit_runtime: AgentRuntimeWorker,
+    orbit_control_center: Option<ControlCenterServer>,
+    orbit_control_center_status: Option<String>,
+    #[cfg(test)]
+    _orbit_test_profile: tempfile::TempDir,
     _orbit_event_subscription: Task<()>,
     _native_buffer_sender: Sender<NativeBufferRequest>,
 
@@ -1283,35 +3103,34 @@ pub struct AgentPanel {
 impl AgentPanel {
     fn start_orbit_event_subscription(&mut self, cx: &mut Context<Self>) {
         let client = self.orbit_runtime.gpui_client();
+        let snapshots = self.orbit_runtime.client();
         let weak_panel = cx.entity().downgrade();
         self._orbit_event_subscription = cx.spawn(async move |_, cx| {
             loop {
-                let event_batch = cx
-                    .background_spawn({
-                        let client = client.clone();
-                        async move { client.events(Duration::from_secs(1)) }
-                    })
-                    .await;
-                let Ok(batch) = event_batch else {
+                let Ok(batch) = client.next_events().await else {
                     break;
                 };
-                if batch.is_empty() {
-                    continue;
-                }
-                let updated = weak_panel.update(cx, |panel, cx| {
-                    match panel.orbit_runtime.gpui_client().inspect() {
-                        Ok(read_model) => {
-                            panel.orbit_workspace.task_queue = Some(read_model.task_queue.clone());
-                            panel.orbit_workspace.request_lifecycle = read_model.request_lifecycle;
-                            panel.orbit_management.update(cx, |management, cx| {
-                                management.update_from_runtime(read_model);
-                                cx.notify();
-                            });
+                let reader = snapshots.clone();
+                let snapshot = cx.background_spawn(async move { reader.inspect() }).await;
+                let updated = weak_panel.update(cx, |panel, cx| match snapshot {
+                    Ok(read_model) => {
+                        panel.orbit_conversation.update(cx, |conversation, cx| {
+                            conversation.refresh_from_runtime(
+                                read_model.clone(),
+                                &batch.events,
+                                cx,
+                            );
+                        });
+                        panel.orbit_workspace.task_queue = Some(read_model.task_queue.clone());
+                        panel.orbit_workspace.request_lifecycle = read_model.request_lifecycle;
+                        panel.orbit_management.update(cx, |management, cx| {
+                            management.update_from_runtime(read_model);
                             cx.notify();
-                        }
-                        Err(error) => {
-                            log::warn!("Orbit runtime event refresh failed: {error}");
-                        }
+                        });
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        log::warn!("Orbit runtime event refresh failed: {error}");
                     }
                 });
                 if updated.is_err() {
@@ -1766,8 +3585,18 @@ impl AgentPanel {
                 None
             };
 
+            #[cfg(not(test))]
+            let runtime = cx.background_spawn(async {
+                AgentRuntimeWorker::start_default_with_store_path(
+                    paths::database_dir().join("orbit.sqlite"),
+                    RuntimeWorkerConfig::default(),
+                )
+            }).await?;
             let panel = workspace.update_in(cx, |workspace, window, cx| {
+                #[cfg(test)]
                 let panel = cx.new(|cx| Self::new(workspace, window, cx));
+                #[cfg(not(test))]
+                let panel = cx.new(|cx| Self::with_runtime(workspace, window, cx, runtime));
 
                 panel.update(cx, |panel, cx| {
                     let is_via_collab = panel.project.read(cx).is_via_collab();
@@ -1856,7 +3685,36 @@ impl AgentPanel {
         })
     }
 
-    pub(crate) fn new(workspace: &Workspace, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(test)]
+        let profile = tempfile::tempdir().expect("disposable Orbit panel profile");
+        #[cfg(test)]
+        let runtime = AgentRuntimeWorker::start_default_with_store_path(
+            profile.path().join("orbit.sqlite"),
+            RuntimeWorkerConfig::default(),
+        )
+        .expect("disposable Orbit runtime");
+        #[cfg(not(test))]
+        let runtime = AgentRuntimeWorker::start_default(RuntimeWorkerConfig::default())
+            .expect("test runtime");
+        Self::with_runtime(
+            workspace,
+            window,
+            cx,
+            runtime,
+            #[cfg(test)]
+            profile,
+        )
+    }
+
+    fn with_runtime(
+        workspace: &Workspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        orbit_runtime: AgentRuntimeWorker,
+        #[cfg(test)] orbit_test_profile: tempfile::TempDir,
+    ) -> Self {
         let fs = workspace.app_state().fs.clone();
         let user_store = workspace.app_state().user_store.clone();
         let project = workspace.project();
@@ -1936,35 +3794,37 @@ impl AgentPanel {
         let buffer_coordinator = buffer_bridge.coordinator();
         let buffer_receiver = buffer_bridge.receiver();
         let native_buffer_sender = buffer_bridge.keepalive();
-        let orbit_runtime = AgentRuntimeWorker::start_default_with_store_path(
-            paths::database_dir().join("orbit.sqlite"),
-            RuntimeWorkerConfig::default(),
-        )
-        .expect("Orbit runtime worker and durable store are available");
         orbit_runtime
             .configure_native_buffer_coordinator(buffer_coordinator)
             .expect("Orbit native buffer coordinator registration must succeed");
+        let mut review_workspace_root = None;
         if let Some(worktree) = project.read(cx).visible_worktrees(cx).next() {
             if let Ok(boundary) = WorkspaceBoundary::new(worktree.read(cx).abs_path()) {
+                review_workspace_root = Some(boundary.root().display().to_string());
                 orbit_runtime
                     .gpui_client()
                     .execute(RuntimeCommand::ConfigureToolWorkspace { boundary })
                     .expect("Orbit tool workspace registration must succeed");
             }
         }
-        let review_workspace_root = project
-            .read(cx)
-            .visible_worktrees(cx)
-            .next()
-            .map(|worktree| worktree.read(cx).abs_path().to_string_lossy().into_owned());
         let orbit_management = cx.new(|_| OrbitManagementPanel::new());
         orbit_management.update(cx, |management, _| {
             management.configure_review(
                 project.clone(),
                 workspace.clone(),
                 orbit_runtime.gpui_client(),
-                review_workspace_root,
+                review_workspace_root.clone(),
             );
+        });
+        let orbit_conversation = cx.new(|cx| {
+            OrbitConversationView::new(
+                workspace.clone(),
+                project.downgrade(),
+                review_workspace_root,
+                orbit_runtime.gpui_client(),
+                window,
+                cx,
+            )
         });
 
         let mut panel = Self {
@@ -2007,18 +3867,48 @@ impl AgentPanel {
             retained_thread_subscriptions: HashMap::default(),
             last_context_source: None,
             orbit_workspace: OrbitAgentWorkspaceReadModel::default(),
+            orbit_conversation,
             orbit_management,
             orbit_management_open: false,
             orbit_runtime,
+            orbit_control_center: None,
+            orbit_control_center_status: None,
+            #[cfg(test)]
+            _orbit_test_profile: orbit_test_profile,
             _orbit_event_subscription: Task::ready(()),
             _native_buffer_sender: native_buffer_sender,
             is_active: false,
         };
 
+        if let Ok(read_model) = panel.orbit_runtime.gpui_client().inspect() {
+            panel.orbit_conversation.update(cx, |conversation, cx| {
+                conversation.refresh_from_runtime(read_model, &[], cx);
+            });
+        }
         panel.start_native_buffer_bridge(buffer_receiver, cx);
         panel.start_orbit_event_subscription(cx);
         panel.ensure_native_agent_connection(cx);
         panel
+    }
+
+    fn open_orbit_control_center(&mut self, cx: &mut Context<Self>) {
+        self.orbit_control_center.take();
+        let client = self.orbit_runtime.gpui_client();
+        match ControlCenterServer::start(client) {
+            Ok((server, launch)) => {
+                self.orbit_control_center_status = Some(format!(
+                    "One-time code {} · valid for 5 min",
+                    launch.login_code
+                ));
+                cx.open_url(&launch.url);
+                self.orbit_control_center = Some(server);
+            }
+            Err(error) => {
+                self.orbit_control_center_status =
+                    Some(format!("Control Center unavailable: {error}"));
+            }
+        }
+        cx.notify();
     }
 
     pub fn toggle_focus(
@@ -5491,8 +7381,14 @@ impl Panel for AgentPanel {
     }
 
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.orbit_management_open {
+            return self.focus_handle.clone();
+        }
         match self.visible_surface() {
             VisibleSurface::Uninitialized => self.focus_handle.clone(),
+            VisibleSurface::AgentThread(view) if view.read(cx).agent_key().is_native() => {
+                self.orbit_conversation.read(cx).composer.focus_handle(cx)
+            }
             VisibleSurface::AgentThread(conversation_view) => {
                 conversation_view.read(cx).activation_focus_handle(cx)
             }
@@ -5525,7 +7421,18 @@ impl Panel for AgentPanel {
     fn default_size(&self, window: &Window, cx: &App) -> Pixels {
         let settings = AgentSettings::get_global(cx);
         match self.position(window, cx) {
-            DockPosition::Left | DockPosition::Right => settings.default_width,
+            DockPosition::Left | DockPosition::Right => {
+                let configured = cx
+                    .global::<SettingsStore>()
+                    .raw_user_settings()
+                    .and_then(|user| user.content.agent.as_ref())
+                    .is_some_and(|agent| agent.default_width.is_some());
+                if configured || settings.default_width != px(640.) {
+                    settings.default_width
+                } else {
+                    ORBIT_PANEL_WIDTH
+                }
+            }
             DockPosition::Bottom => settings.default_height,
         }
     }
@@ -5542,7 +7449,11 @@ impl Panel for AgentPanel {
     }
 
     fn has_flexible_size(&self, _window: &Window, cx: &App) -> bool {
-        AgentSettings::get_global(cx).flexible
+        cx.global::<SettingsStore>()
+            .raw_user_settings()
+            .and_then(|user| user.content.agent.as_ref())
+            .and_then(|agent| agent.flexible)
+            .is_some_and(|_| AgentSettings::get_global(cx).flexible)
     }
 
     fn set_flexible_size(&mut self, flexible: bool, _window: &mut Window, cx: &mut Context<Self>) {
@@ -6370,7 +8281,7 @@ impl AgentPanel {
                 Some(ContextMenu::build(window, cx, |menu, _window, cx| {
                     menu.context(focus_handle.clone())
                         .item(
-                            ContextMenuEntry::new("Zed Agent")
+                            ContextMenuEntry::new("Orbit Agent")
                                 .when(
                                     !showing_terminal && is_agent_selected(Agent::NativeAgent),
                                     |this| this.action(Box::new(NewThread)),
@@ -6703,6 +8614,9 @@ impl AgentPanel {
     }
 
     fn should_render_trial_end_upsell(&self, cx: &mut Context<Self>) -> bool {
+        if !orbit_core::LocalFirstPolicy::hosted_ai_enabled() {
+            return false;
+        }
         if TrialEndUpsell::dismissed(cx) {
             return false;
         }
@@ -6736,6 +8650,9 @@ impl AgentPanel {
     }
 
     fn should_render_new_user_onboarding(&mut self, cx: &mut Context<Self>) -> bool {
+        if !orbit_core::LocalFirstPolicy::hosted_ai_enabled() {
+            return false;
+        }
         if self
             .new_user_onboarding_upsell_dismissed
             .load(Ordering::Acquire)
@@ -7048,149 +8965,109 @@ impl AgentPanel {
     }
 
     fn render_orbit_workspace_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected_mode = self.orbit_workspace.mode;
-        let mode_buttons = OrbitWorkspaceMode::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(index, mode)| {
-                let runtime_mode = match mode {
-                    OrbitWorkspaceMode::Ask => AgentMode::Ask,
-                    OrbitWorkspaceMode::Agent => AgentMode::Agent,
-                    OrbitWorkspaceMode::Plan => AgentMode::Plan,
-                    OrbitWorkspaceMode::Queue => AgentMode::Queue,
-                };
-                Button::new(("orbit-workspace-mode", index), mode.label())
-                    .label_size(LabelSize::Small)
-                    .toggle_state(mode == selected_mode)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.orbit_workspace.mode = mode;
-                        let client = this.orbit_runtime.gpui_client();
-                        let command = match client
-                            .inspect()
-                            .ok()
-                            .and_then(|read_model| read_model.selected_session)
-                        {
-                            Some(session_id) => RuntimeCommand::SetMode {
-                                session_id,
-                                mode: runtime_mode,
-                            },
-                            None => RuntimeCommand::CreateSession { mode: runtime_mode },
-                        };
-                        if let Err(error) = client.execute(command) {
-                            log::warn!("Orbit mode command failed: {error}");
-                        }
-                        cx.notify();
-                    }))
+        let conversation = self.orbit_conversation.read(cx);
+        let workspace = &self.orbit_workspace;
+        let mode = conversation
+            .selected()
+            .map_or(workspace.mode.label(), |session| match session.mode {
+                AgentMode::Ask => "Ask",
+                AgentMode::Agent => "Agent",
+                AgentMode::Plan => "Plan",
+                AgentMode::Queue => "Queue",
             });
-
-        let runtime_state = if self.orbit_workspace.hosted_ai_enabled {
-            "AI provider enabled"
-        } else {
-            "AI provider unavailable"
-        };
-        let task_state = if self.orbit_workspace.task_queue.is_some() {
-            "Task queue connected"
-        } else {
-            "Task queue not connected"
-        };
-        let lifecycle_state = if self.orbit_workspace.request_lifecycle.is_some() {
-            "Request active"
-        } else {
-            "No request"
-        };
-        let recovery_state = if self.orbit_workspace.recovery_state.is_some() {
-            "Recovery state available"
-        } else {
-            "Recovery idle"
-        };
-        let execution_state = if self.orbit_workspace.background_execution_enabled {
-            "Background execution enabled"
-        } else {
-            "Background execution disabled"
-        };
-
-        h_flex()
-            .h_8()
+        let tasks = workspace
+            .task_queue
+            .as_ref()
+            .map_or(0, |queue| queue.tasks.len());
+        let request = orbit_activity(workspace.request_lifecycle).0;
+        let details = format!(
+            "{mode} · {tasks} tasks · {request}\nHosted AI {} · Background execution {} · Recovery {}",
+            if workspace.hosted_ai_enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
+            if workspace.background_execution_enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
+            if workspace.recovery_state.is_some() {
+                "available"
+            } else {
+                "idle"
+            }
+        );
+        v_flex()
             .flex_none()
-            .gap_1()
             .px_2()
             .border_b_1()
             .border_color(cx.theme().colors().border_variant)
             .bg(cx.theme().colors().toolbar_background)
-            .child(Label::new("Orbit").size(LabelSize::Small))
-            .children(mode_buttons)
             .child(
-                Button::new("orbit-management-toggle", "Manage")
-                    .label_size(LabelSize::Small)
-                    .toggle_state(self.orbit_management_open)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.orbit_management_open = !this.orbit_management_open;
-                        if this.orbit_management_open {
-                            let client = this.orbit_runtime.gpui_client();
-                            match client.drain_events(128) {
-                                Ok(batch) if !batch.is_empty() => {
-                                    log::debug!(
-                                        "Orbit management consumed {} runtime events",
-                                        batch.events.len()
-                                    );
-                                }
-                                Ok(_) => {}
-                                Err(error) => {
-                                    log::warn!(
-                                        "Orbit runtime event drain failed while opening management: {error}"
-                                    );
-                                }
-                            }
-                            match client.inspect() {
-                                Ok(runtime_read_model) => {
+                h_flex()
+                    .flex_none()
+                    .w_full()
+                    .flex_wrap()
+                    .py_1()
+                    .gap_1()
+                    .justify_between()
+                    .child(Label::new("Orbit").color(Color::Accent))
+                    .child(
+                        Button::new(
+                            "orbit-management-toggle",
+                            if self.orbit_management_open {
+                                "Back"
+                            } else {
+                                "Manage"
+                            },
+                        )
+                        .label_size(LabelSize::Small)
+                        .tooltip(Tooltip::text(details))
+                        .toggle_state(self.orbit_management_open)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.orbit_management_open = !this.orbit_management_open;
+                            match this.orbit_runtime.gpui_client().inspect() {
+                                Ok(snapshot) => {
                                     this.orbit_workspace.task_queue =
-                                        Some(runtime_read_model.task_queue.clone());
+                                        Some(snapshot.task_queue.clone());
                                     this.orbit_workspace.request_lifecycle =
-                                        runtime_read_model.request_lifecycle;
-                                    let management = this.orbit_management.clone();
-                                    management.update(cx, |panel, cx| {
-                                        panel.update_from_runtime(runtime_read_model);
+                                        snapshot.request_lifecycle;
+                                    this.orbit_conversation.update(cx, |view, cx| {
+                                        view.refresh_from_runtime(snapshot.clone(), &[], cx);
+                                    });
+                                    this.orbit_management.update(cx, |panel, cx| {
+                                        panel.update_from_runtime(snapshot);
                                         cx.notify();
                                     });
                                 }
-                                Err(error) => log::warn!(
-                                    "Orbit runtime inspection failed while opening management: {error}"
-                                ),
+                                Err(error) => {
+                                    log::warn!("Orbit management refresh failed: {error}")
+                                }
                             }
-                        }
-                        cx.notify();
-                    })),
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        Button::new("orbit-control-center", "Control Center")
+                            .label_size(LabelSize::Small)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_orbit_control_center(cx);
+                            })),
+                    ),
             )
-            .child(
-                Label::new(runtime_state)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            )
-            .child(
-                Label::new(task_state)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            )
-            .child(
-                Label::new(lifecycle_state)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            )
-            .child(
-                Label::new(recovery_state)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            )
-            .child(
-                Label::new(execution_state)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .truncate(),
-            )
+            .when_some(self.orbit_control_center_status.clone(), |this, status| {
+                this.child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .pb_2()
+                        .text_sm()
+                        .text_color(Color::Muted.color(cx))
+                        .whitespace_normal()
+                        .child(status),
+                )
+            })
     }
 }
 
@@ -7262,9 +9139,14 @@ impl Render for AgentPanel {
                             parent.child(self.render_no_project_state(cx))
                         }
                         VisibleSurface::Uninitialized => parent,
-                        VisibleSurface::AgentThread(conversation_view) => parent
-                            .child(conversation_view.clone())
-                            .child(self.render_drag_target(cx)),
+                        VisibleSurface::AgentThread(view) => {
+                            let parent = if view.read(cx).agent_key().is_native() {
+                                parent.child(self.orbit_conversation.clone())
+                            } else {
+                                parent.child(view.clone())
+                            };
+                            parent.child(self.render_drag_target(cx))
+                        }
                         VisibleSurface::Terminal(terminal_view) => {
                             let search_bar = self
                                 .active_terminal_id()
@@ -10889,7 +12771,11 @@ mod tests {
         init_test(cx);
         cx.update(|cx| {
             let default_key_bindings = settings::KeymapFile::load_asset_allow_partial_failure(
-                "keymaps/default-macos.json",
+                if cfg!(target_os = "windows") {
+                    "keymaps/default-windows.json"
+                } else {
+                    "keymaps/default-macos.json"
+                },
                 cx,
             )
             .unwrap();

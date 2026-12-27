@@ -29,6 +29,35 @@ fn item(
 }
 
 #[test]
+fn remove_file_by_public_id_preserves_ambiguous_entries() {
+    let mut assembler = ContextAssembler::new(8, 1024);
+    let file = |path: &str| {
+        item(
+            "attachment",
+            ContextPayload::FileReference(orbit_agent::FileReference::new(path, None).unwrap()),
+            ContextRequirement::Required,
+            5,
+            None,
+        )
+    };
+    let id = file("a.rs").id;
+    assembler.add(file("a.rs")).unwrap();
+    assert!(assembler.remove(&id));
+    assert!(!assembler.remove(&id));
+    assembler.add(file("a.rs")).unwrap();
+    assembler.add(file("b.rs")).unwrap();
+    assert!(!assembler.remove(&id));
+    assert_eq!(
+        assembler
+            .select(&ContextBudget::new(20, 0, 0).unwrap())
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn budget_reserves_output_and_safety_margin_without_truncation() {
     let mut assembler = ContextAssembler::new(8, 1024);
     assembler

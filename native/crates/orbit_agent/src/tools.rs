@@ -639,7 +639,7 @@ impl ToolRegistry {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let timeout_ms = spec.timeout_ms;
+        let deadline = std::time::Instant::now() + Duration::from_millis(spec.timeout_ms);
         let (stdout, stderr, status, timed_out) = smol::block_on(async move {
             let mut child = command.spawn().map_err(io_error)?;
             let mut stdout = child
@@ -652,7 +652,7 @@ impl ToolRegistry {
                 .ok_or_else(|| ToolError::Io("stderr unavailable".to_owned()))?;
             let stdout_future = async move { read_output(&mut stdout).await };
             let stderr_future = async move { read_output(&mut stderr).await };
-            let monitor = monitor_child(child, timeout_ms);
+            let monitor = monitor_child(child, deadline);
             let (stdout, stderr, status) = futures::join!(stdout_future, stderr_future, monitor);
             let (status, timed_out) = status?;
             Ok::<_, ToolError>((stdout?, stderr?, status, timed_out))
@@ -718,11 +718,10 @@ impl ToolRegistry {
 
 async fn monitor_child(
     mut child: smol::process::Child,
-    timeout_ms: u64,
+    deadline: std::time::Instant,
 ) -> Result<(std::process::ExitStatus, bool), ToolError> {
     let wait = child.status().fuse();
-    let timeout =
-        smol::unblock(move || std::thread::sleep(Duration::from_millis(timeout_ms))).fuse();
+    let timeout = smol::Timer::at(deadline).fuse();
     futures::pin_mut!(wait, timeout);
     match select(wait, timeout).await {
         Either::Left((status, _)) => Ok((status.map_err(io_error)?, false)),
@@ -848,10 +847,17 @@ async fn read_output<R: futures::io::AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<(String, bool), ToolError> {
     let mut bytes = Vec::new();
-    let mut limited = reader.take((MAX_OUTPUT_BYTES + 1) as u64);
-    limited.read_to_end(&mut bytes).await.map_err(io_error)?;
-    let truncated = bytes.len() > MAX_OUTPUT_BYTES;
-    bytes.truncate(MAX_OUTPUT_BYTES);
+    let mut buffer = [0; 8192];
+    let mut truncated = false;
+    loop {
+        let count = reader.read(&mut buffer).await.map_err(io_error)?;
+        if count == 0 {
+            break;
+        }
+        let kept = count.min(MAX_OUTPUT_BYTES - bytes.len());
+        bytes.extend_from_slice(&buffer[..kept]);
+        truncated |= kept < count;
+    }
     Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
 }
 
@@ -1079,6 +1085,66 @@ mod tests {
             timeout_ms: 30_000,
         }));
         assert_eq!(result.outcome, ToolOutcome::Unavailable);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn command_probe_child() {
+        let Ok(mode) = std::env::var("ORBIT_TEST_CHILD_MODE") else {
+            return;
+        };
+        assert!(std::env::var_os("PATH").is_none());
+        assert!(
+            std::env::current_dir()
+                .unwrap()
+                .join("fixture-marker")
+                .is_file()
+        );
+        eprintln!("probe stderr");
+        if mode == "timeout" {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        println!("probe stdout");
+        println!("{}", "x".repeat(MAX_OUTPUT_BYTES * 2));
+        eprintln!("after output");
+        std::process::exit(17);
+    }
+
+    #[test]
+    fn explicit_child_drains_large_output_and_times_out() {
+        let root = fixture_root("command-drain");
+        fs::write(root.join("fixture-marker"), b"").unwrap();
+        let executable = std::env::current_exe().unwrap();
+        let registry = ToolRegistry::new(
+            WorkspaceBoundary::new(&root)
+                .unwrap()
+                .with_executable_root(executable.parent().unwrap())
+                .unwrap(),
+        );
+        let run = |mode: &str, timeout_ms| {
+            registry.execute_user_command(CommandSpec {
+                executable: executable.clone(),
+                args: vec![
+                    "--exact".into(),
+                    "tools::tests::command_probe_child".into(),
+                    "--nocapture".into(),
+                ],
+                cwd: root.clone(),
+                env: BTreeMap::from([("ORBIT_TEST_CHILD_MODE".into(), mode.into())]),
+                timeout_ms,
+            })
+        };
+        let result = run("nonzero", 10000);
+        assert_eq!(result.outcome, ToolOutcome::Failed);
+        let ToolValue::Command(output) = result.value else {
+            panic!("no output")
+        };
+        assert_eq!(output.exit_code, Some(17));
+        assert!(output.stdout.contains("probe stdout"));
+        assert!(output.stderr.contains("after output"));
+        assert!(output.truncated);
+        assert_eq!(output.stdout.len(), MAX_OUTPUT_BYTES);
+        assert_eq!(run("timeout", 500).outcome, ToolOutcome::TimedOut);
         cleanup(&root);
     }
 

@@ -245,6 +245,7 @@ pub struct WelcomePage {
     focus_handle: FocusHandle,
     fallback_to_recent_projects: bool,
     recent_workspaces: Option<Vec<RecentWorkspace>>,
+    recent_load_failed: bool,
 }
 
 impl WelcomePage {
@@ -258,21 +259,18 @@ impl WelcomePage {
         cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify())
             .detach();
 
-        if fallback_to_recent_projects {
+        if fallback_to_recent_projects || crate::orbit_shell::enabled(cx) {
             let fs = workspace
                 .upgrade()
                 .map(|ws| ws.read(cx).app_state().fs.clone());
             let db = WorkspaceDb::global(cx);
             cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
                 let Some(fs) = fs else { return };
-                let workspaces = db
-                    .recent_project_workspaces(fs.as_ref())
-                    .await
-                    .log_err()
-                    .unwrap_or_default();
+                let workspaces = db.recent_project_workspaces(fs.as_ref()).await.log_err();
 
                 this.update(cx, |this, cx| {
-                    this.recent_workspaces = Some(workspaces);
+                    this.recent_load_failed = workspaces.is_none();
+                    this.recent_workspaces = Some(workspaces.unwrap_or_default());
                     cx.notify();
                 })
                 .ok();
@@ -285,6 +283,7 @@ impl WelcomePage {
             focus_handle,
             fallback_to_recent_projects,
             recent_workspaces: None,
+            recent_load_failed: false,
         }
     }
 
@@ -414,8 +413,130 @@ impl WelcomePage {
     }
 }
 
+impl WelcomePage {
+    fn orbit_content(&self, cx: &App) -> impl IntoElement {
+        let button = |index, label: &'static str, icon, action: &dyn Action| {
+            SectionButton::new(label, icon, action, index, self.focus_handle.clone())
+        };
+        let projects = self
+            .recent_workspaces
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, project)| matches!(project.location, SerializedWorkspaceLocation::Local))
+            .take(5)
+            .enumerate()
+            .map(|(row, (index, project))| {
+                let path = project
+                    .paths
+                    .paths()
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                v_flex()
+                    .w_full()
+                    .child(self.render_recent_project(
+                        index,
+                        row + 5,
+                        &project.location,
+                        &project.identity_paths,
+                    ))
+                    .child(
+                        div().pl_6().min_w_0().overflow_hidden().child(
+                            Label::new(path)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted)
+                                .truncate(),
+                        ),
+                    )
+            })
+            .collect::<Vec<_>>();
+        let empty = if self.recent_load_failed {
+            "Recent projects unavailable"
+        } else if self.recent_workspaces.is_none() {
+            "Loading recent projects…"
+        } else {
+            "No recent local projects"
+        };
+        v_flex()
+            .id("orbit-welcome")
+            .size_full()
+            .overflow_y_scroll()
+            .items_center()
+            .px_4()
+            .py_6()
+            .child(div().flex_1())
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w_128()
+                    .flex_shrink_0()
+                    .gap_5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Icon::new(IconName::Sparkle).color(Color::Accent))
+                            .child(Headline::new("Welcome to Orbit")),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .child(SectionHeader::new("Get started"))
+                            .child(button(
+                                0,
+                                "Open Project",
+                                IconName::FolderOpen,
+                                &Open::DEFAULT,
+                            ))
+                            .child(button(
+                                1,
+                                "Open Recent",
+                                IconName::HistoryRerun,
+                                &zed_actions::OpenRecent::default(),
+                            ))
+                            .child(button(2, "New File", IconName::Plus, &NewFile))
+                            .when(AgentSettings::get_global(cx).enabled(cx), |column| {
+                                column.child(button(
+                                    3,
+                                    "Orbit Agent",
+                                    IconName::Sparkle,
+                                    &zed_actions::assistant::FocusAgent,
+                                ))
+                            })
+                            .child(button(4, "Settings", IconName::Settings, &OpenSettings)),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(SectionHeader::new("Recent Projects"))
+                            .when(projects.is_empty(), |section| {
+                                section.child(
+                                    Label::new(empty).size(LabelSize::Small).color(Color::Muted),
+                                )
+                            })
+                            .children(projects),
+                    ),
+            )
+            .child(div().flex_1())
+    }
+}
+
 impl Render for WelcomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = h_flex()
+            .key_context("Welcome")
+            .track_focus(&self.focus_handle(cx))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::open_recent_project))
+            .size_full()
+            .bg(cx.theme().colors().editor_background)
+            .justify_center();
+        if crate::orbit_shell::enabled(cx) {
+            return root.child(self.orbit_content(cx));
+        }
         let (first_section, second_section) = CONTENT;
         let first_section_entries = first_section.entries.len();
         let mut next_tab_index = first_section_entries + second_section.entries.len();
@@ -456,61 +577,52 @@ impl Render for WelcomePage {
             "Welcome to Zed"
         };
 
-        h_flex()
-            .key_context("Welcome")
-            .track_focus(&self.focus_handle(cx))
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::open_recent_project))
-            .size_full()
-            .bg(cx.theme().colors().editor_background)
-            .justify_center()
-            .child(
-                v_flex()
-                    .id("welcome-content")
-                    .p_8()
-                    .max_w_128()
-                    .size_full()
-                    .gap_6()
-                    .justify_center()
-                    .overflow_y_scroll()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_center()
-                            .mb_4()
-                            .gap_4()
-                            .child(Vector::square(VectorName::ZedLogo, rems_from_px(45_f32)))
-                            .child(
-                                v_flex().child(Headline::new(welcome_label)).child(
-                                    Label::new("The editor for what's next")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .italic(),
-                                ),
+        root.child(
+            v_flex()
+                .id("welcome-content")
+                .p_8()
+                .max_w_128()
+                .size_full()
+                .gap_6()
+                .justify_center()
+                .overflow_y_scroll()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_center()
+                        .mb_4()
+                        .gap_4()
+                        .child(Vector::square(VectorName::ZedLogo, rems_from_px(45_f32)))
+                        .child(
+                            v_flex().child(Headline::new(welcome_label)).child(
+                                Label::new("The editor for what's next")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .italic(),
                             ),
+                        ),
+                )
+                .child(first_section.render(Default::default(), &self.focus_handle))
+                .child(second_section)
+                .when(ai_enabled && !showing_recent_projects, |this| {
+                    let agent_tab_index = next_tab_index;
+                    next_tab_index += 1;
+                    this.child(self.render_agent_card(agent_tab_index, cx))
+                })
+                .when(!self.fallback_to_recent_projects, |this| {
+                    this.child(
+                        v_flex().gap_4().child(Divider::horizontal()).child(
+                            Button::new("welcome-exit", "Return to Onboarding")
+                                .tab_index(next_tab_index as isize)
+                                .full_width()
+                                .label_size(LabelSize::XSmall)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(OpenOnboarding.boxed_clone(), cx);
+                                }),
+                        ),
                     )
-                    .child(first_section.render(Default::default(), &self.focus_handle))
-                    .child(second_section)
-                    .when(ai_enabled && !showing_recent_projects, |this| {
-                        let agent_tab_index = next_tab_index;
-                        next_tab_index += 1;
-                        this.child(self.render_agent_card(agent_tab_index, cx))
-                    })
-                    .when(!self.fallback_to_recent_projects, |this| {
-                        this.child(
-                            v_flex().gap_4().child(Divider::horizontal()).child(
-                                Button::new("welcome-exit", "Return to Onboarding")
-                                    .tab_index(next_tab_index as isize)
-                                    .full_width()
-                                    .label_size(LabelSize::XSmall)
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(OpenOnboarding.boxed_clone(), cx);
-                                    }),
-                            ),
-                        )
-                    }),
-            )
+                }),
+        )
     }
 }
 

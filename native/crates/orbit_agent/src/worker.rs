@@ -15,6 +15,47 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
+pub(crate) fn read_orbit_grant(target: &str) -> Option<String> {
+    use windows::Win32::Security::Credentials::{
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
+    };
+    use windows::core::PCWSTR;
+
+    struct Credential(std::ptr::NonNull<CREDENTIALW>);
+
+    impl Drop for Credential {
+        fn drop(&mut self) {
+            unsafe { CredFree(self.0.as_ptr().cast()) };
+        }
+    }
+
+    if target.trim().is_empty() || target.contains('\0') {
+        return None;
+    }
+    let target: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    let mut raw = std::ptr::null_mut();
+    unsafe {
+        CredReadW(
+            PCWSTR::from_raw(target.as_ptr()),
+            CRED_TYPE_GENERIC,
+            None,
+            &mut raw,
+        )
+    }
+    .ok()?;
+    let credential = Credential(std::ptr::NonNull::new(raw)?);
+    let entry = unsafe { credential.0.as_ref() };
+    let size = entry.CredentialBlobSize;
+    if size == 0 || size > CRED_MAX_CREDENTIAL_BLOB_SIZE || entry.CredentialBlob.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(entry.CredentialBlob, size as usize) };
+    let json = std::str::from_utf8(bytes).ok()?;
+    let grant = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    (!grant.as_object()?.is_empty()).then(|| json.to_owned())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeWorkerConfig {
     pub command_capacity: usize,
@@ -125,6 +166,8 @@ impl RuntimeWorkerError {
 
 #[derive(Clone)]
 pub struct RuntimeClient {
+    provider_manager: Option<Arc<crate::onboarding::ProviderManager>>,
+    ui_command: Arc<Mutex<()>>,
     sender: SyncSender<WorkerMessage>,
     events: Arc<EventBuffer>,
 }
@@ -255,6 +298,21 @@ impl fmt::Debug for GpuiRuntimeClient {
 }
 
 impl GpuiRuntimeClient {
+    pub fn provider_manager(&self) -> Option<Arc<crate::onboarding::ProviderManager>> {
+        self.client.provider_manager.clone()
+    }
+
+    pub async fn next_events(&self) -> Result<RuntimeEventBatch, RuntimeWorkerError> {
+        std::future::poll_fn(|cx| {
+            self.client.events.ui_waker.register(cx.waker());
+            match self.drain_events(usize::MAX) {
+                Ok(batch) if batch.is_empty() => std::task::Poll::Pending,
+                result => std::task::Poll::Ready(result),
+            }
+        })
+        .await
+    }
+
     pub fn new(client: RuntimeClient) -> Self {
         Self { client }
     }
@@ -270,10 +328,20 @@ impl GpuiRuntimeClient {
         &self,
         command: RuntimeCommand,
     ) -> Result<RuntimeCommandResult, RuntimeWorkerError> {
+        let _guard = self
+            .client
+            .ui_command
+            .try_lock()
+            .map_err(|_| RuntimeWorkerError::QueueFull)?;
         self.client.execute(command)
     }
 
     pub fn inspect(&self) -> Result<RuntimeReadModel, RuntimeWorkerError> {
+        let _guard = self
+            .client
+            .ui_command
+            .try_lock()
+            .map_err(|_| RuntimeWorkerError::QueueFull)?;
         self.client.inspect()
     }
 
@@ -301,6 +369,29 @@ impl fmt::Debug for CliRuntimeClient {
 }
 
 impl CliRuntimeClient {
+    pub fn provider_manager(&self) -> Option<Arc<crate::onboarding::ProviderManager>> {
+        self.client.provider_manager.clone()
+    }
+
+    pub fn cancel_session(
+        &self,
+        session_id: AgentSessionId,
+        now_ms: u64,
+    ) -> Result<RuntimeCommandResult, RuntimeWorkerError> {
+        let (request_id, _) = self
+            .inspect()?
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .and_then(|session| session.latest_request)
+            .ok_or(RuntimeWorkerError::Command(RuntimeError::NoEligibleTask))?;
+        self.client.execute(RuntimeCommand::CancelSessionRequest {
+            session_id,
+            request_id,
+            now_ms,
+        })
+    }
+
     pub fn new(client: RuntimeClient) -> Self {
         Self { client }
     }
@@ -401,6 +492,10 @@ impl AgentRuntimeWorker {
         driver
             .acquire_runtime_ownership()
             .map_err(RuntimeWorkerError::command)?;
+        let provider_manager = driver
+            .store()
+            .filter(|store| crate::providers::credential_profile(store.path()).is_some())
+            .map(|store| Arc::new(crate::onboarding::ProviderManager::new(store.path())));
         let (sender, receiver) = mpsc::sync_channel(config.command_capacity);
         let provider_sender = sender.clone();
         driver.set_provider_event_sink(Arc::new(move |signal| {
@@ -413,6 +508,8 @@ impl AgentRuntimeWorker {
             .spawn(move || run_worker(driver, receiver, worker_events))
             .map_err(|_| RuntimeWorkerError::Closed)?;
         let client = RuntimeClient {
+            provider_manager,
+            ui_command: Arc::new(Mutex::new(())),
             sender: sender.clone(),
             events,
         };
@@ -433,9 +530,94 @@ impl AgentRuntimeWorker {
         store: Arc<OrbitStore>,
         config: RuntimeWorkerConfig,
     ) -> Result<Self, RuntimeWorkerError> {
-        AgentSessionDriver::new_default_with_store(store)
-            .map_err(RuntimeWorkerError::command)
-            .and_then(|driver| Self::start(driver, config))
+        #[cfg(debug_assertions)]
+        if std::env::var("ORBIT_OFFLINE_PROVIDER_FIXTURE").as_deref() == Ok("1") {
+            let providers = crate::providers::disposable_providers(store.path())?;
+            return Self::start_default_with_providers(store, config, providers);
+        }
+        #[cfg(windows)]
+        if let Ok(name) = std::env::var("ORBIT_LIVE_PROVIDER")
+            && crate::providers::credential_profile(store.path()).is_some()
+        {
+            let next = store
+                .requests()
+                .map_err(|e| RuntimeWorkerError::command(RuntimeError::Store(e)))?
+                .into_iter()
+                .map(|row| row.request_id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1);
+            let registration =
+                next.and_then(|id| crate::providers::discover_verified(store.path(), &name, id));
+            return Self::start_default_with_providers(store, config, registration);
+        }
+        Self::start_default_with_providers(store, config, std::iter::empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_default_with_provider_config(
+        store: Arc<OrbitStore>,
+        config: RuntimeWorkerConfig,
+        client: Arc<dyn http_client::HttpClient>,
+        providers: impl IntoIterator<
+            Item = (
+                orbit_models::ProviderId,
+                String,
+                Vec<orbit_models::ModelRecord>,
+            ),
+        >,
+    ) -> Result<Self, RuntimeWorkerError> {
+        if std::env::var_os("ORBIT_OFFLINE_PROVIDER_FIXTURE").is_some()
+            || std::env::var("ORBIT_PROFILE_MODE").as_deref() == Ok("disposable")
+            || std::env::var("ORBIT_REQUIRE_DISPOSABLE_PROFILE").as_deref() == Ok("1")
+        {
+            return Err(RuntimeWorkerError::Protocol(
+                "Live providers disabled for isolated profiles".into(),
+            ));
+        }
+        let registrations = providers
+            .into_iter()
+            .map(|(id, credential, models)| {
+                crate::providers::configured_provider(id, client.clone(), credential, models)
+                    .map_err(|error| RuntimeWorkerError::Protocol(error.to_string()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::start_default_with_providers(store, config, registrations)
+    }
+
+    pub fn start_default_with_providers(
+        store: Arc<OrbitStore>,
+        config: RuntimeWorkerConfig,
+        providers: impl IntoIterator<
+            Item = (
+                Box<dyn crate::ProviderAdapter>,
+                Vec<orbit_models::ModelRecord>,
+            ),
+        >,
+    ) -> Result<Self, RuntimeWorkerError> {
+        let providers: Vec<_> = providers.into_iter().collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for (provider, models) in &providers {
+            if !seen.insert(provider.provider()) {
+                return Err(RuntimeWorkerError::Protocol(
+                    "Duplicate provider configuration".into(),
+                ));
+            }
+            crate::providers::validate_registration(provider.provider(), models)?;
+        }
+        let mut driver = AgentSessionDriver::new_default_with_store(store)
+            .map_err(RuntimeWorkerError::command)?;
+        for (provider, models) in providers {
+            driver
+                .register_provider(provider)
+                .map_err(RuntimeWorkerError::command)?;
+            for model in models {
+                driver
+                    .register_model(model)
+                    .map_err(RuntimeWorkerError::command)?;
+            }
+        }
+        Self::start(driver, config)
     }
 
     pub fn start_default_with_store_path(
@@ -574,6 +756,7 @@ fn now_ms() -> u64 {
 }
 
 struct EventBuffer {
+    ui_waker: futures::task::AtomicWaker,
     state: Mutex<EventState>,
     wake: Condvar,
     capacity: usize,
@@ -587,6 +770,7 @@ struct EventState {
 impl EventBuffer {
     fn new(capacity: usize) -> Self {
         Self {
+            ui_waker: futures::task::AtomicWaker::new(),
             state: Mutex::new(EventState {
                 events: VecDeque::new(),
                 snapshot_required: false,
@@ -624,6 +808,8 @@ impl EventBuffer {
             if state.events.len() < self.capacity {
                 state.events.push_back(event);
                 self.wake.notify_all();
+                drop(state);
+                self.ui_waker.wake();
                 return;
             }
             if let Some(index) = state.events.iter().position(|queued| !is_critical(queued)) {
@@ -691,7 +877,7 @@ fn is_critical(event: &RuntimeEvent) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gateway::{
         ProviderAdapter, ProviderError, ProviderRequest, StreamEvent, StreamEventKind,
@@ -719,7 +905,7 @@ mod tests {
         }
     }
 
-    fn verified_model() -> ModelRecord {
+    pub(crate) fn verified_model() -> ModelRecord {
         ModelRecord {
             key: ModelKey::new(ProviderId::Groq, "worker-model").unwrap(),
             display_name: "Worker Model".to_owned(),
@@ -768,6 +954,11 @@ mod tests {
         let store = Arc::new(OrbitStore::open(&path).unwrap());
         let driver = AgentSessionDriver::new_default_with_store(store.clone()).unwrap();
         let mut first = AgentRuntimeWorker::start(driver, RuntimeWorkerConfig::default()).unwrap();
+        assert!(crate::providers::credential_profile(&path).is_none());
+        #[cfg(windows)]
+        assert!(crate::providers::credential_reference(&path, "groq").is_none());
+        assert!(first.gpui_client().provider_manager().is_none());
+        assert!(first.cli_client().provider_manager().is_none());
         let second_driver = AgentSessionDriver::new_default_with_store(store.clone()).unwrap();
         assert!(matches!(
             AgentRuntimeWorker::start(second_driver, RuntimeWorkerConfig::default()),
@@ -787,9 +978,33 @@ mod tests {
     }
 
     #[test]
+    fn fixture_manager_is_shared_only_by_its_own_clients() {
+        let mut worker = AgentRuntimeWorker::start_default(RuntimeWorkerConfig::default()).unwrap();
+        let mut client = worker.client();
+        client.provider_manager = Some(Arc::new(crate::onboarding::ProviderManager::fixture()));
+        let gpui = GpuiRuntimeClient::new(client.clone())
+            .provider_manager()
+            .unwrap();
+        let cli = CliRuntimeClient::new(client).provider_manager().unwrap();
+        assert!(Arc::ptr_eq(&gpui, &cli));
+        gpui.save("groq", "synthetic-test-only", false).unwrap();
+        assert!(cli.configured("groq").unwrap());
+        assert!(cli.discover("groq").is_ok());
+        assert!(
+            !crate::onboarding::ProviderManager::fixture()
+                .configured("groq")
+                .unwrap()
+        );
+        assert!(worker.client().inspect().unwrap().models.is_empty());
+        worker.shutdown().unwrap();
+    }
+
+    #[test]
     fn concurrent_clients_share_one_authoritative_session_store() {
         let mut worker =
             AgentRuntimeWorker::start_default(RuntimeWorkerConfig::new(32, 64)).unwrap();
+        assert!(worker.gpui_client().provider_manager().is_none());
+        assert!(worker.cli_client().provider_manager().is_none());
         let client = worker.client();
         let mut threads = Vec::new();
         for _ in 0..8 {

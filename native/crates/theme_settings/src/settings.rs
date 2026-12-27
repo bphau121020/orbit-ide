@@ -796,6 +796,72 @@ impl settings::Settings for ThemeSettings {
 mod tests {
     use super::*;
 
+    fn orbit_monolith() -> Arc<Theme> {
+        let bytes = include_bytes!("../../../assets/themes/orbit/monolith.json");
+        let family = serde_json::from_slice(bytes).unwrap();
+        let registry = ::theme::ThemeRegistry::default();
+        registry.insert_theme_families([crate::refine_theme_family(family)]);
+        registry.get("Orbit Monolith").unwrap()
+    }
+
+    #[test]
+    fn orbit_monolith_resolves_editor_colors_and_nested_captures() {
+        let theme = orbit_monolith();
+        let colors = theme.colors();
+        let color = |hex: &str| ::theme::try_parse_color(hex).unwrap();
+        assert_eq!(theme.appearance, Appearance::Dark);
+        assert_eq!(colors.background, color("#080809"));
+        assert_eq!(colors.panel_background, color("#101012"));
+        assert_eq!(colors.editor_background, color("#09090B"));
+        assert_eq!(colors.editor_gutter_background, color("#101012"));
+        assert_eq!(colors.editor_active_line_background, color("#191B23"));
+        assert_eq!(theme.players().local().selection, color("#264F78"));
+        assert_eq!(colors.version_control_added, theme.status().created);
+        assert_eq!(colors.version_control_deleted, theme.status().deleted);
+        assert_eq!(colors.version_control_modified, theme.status().modified);
+        assert_eq!(theme.accents().0.len(), 6);
+
+        for (capture, expected) in [
+            ("keyword.control", "#FF79C6"),
+            ("function.method.call", "#50FA7B"),
+            ("type.builtin", "#8BE9FD"),
+            ("string", "#F1FA8C"),
+            ("number", "#BD93F9"),
+            ("variable.parameter", "#FFB86C"),
+            ("comment.doc", "#8290A8"),
+            ("error", "#FF5555"),
+        ] {
+            let id = theme.syntax().highlight_id(capture).unwrap();
+            let style = theme.syntax().get(id as usize).unwrap();
+            assert_eq!(style.color, Some(color(expected)), "{capture}");
+        }
+    }
+
+    #[test]
+    fn orbit_monolith_respects_user_overrides_without_mutating_the_base() {
+        let base = orbit_monolith();
+        let mut theme = (*base).clone();
+        let overrides = serde_json::from_str(
+            r##"{
+                "editor.background": "#111111",
+                "syntax": { "comment": { "color": "#CCCCCC" } },
+                "accents": ["#ABCDEF"]
+            }"##,
+        )
+        .unwrap();
+        ThemeSettings::modify_theme(&mut theme, &overrides);
+
+        let color = |hex: &str| ::theme::try_parse_color(hex).unwrap();
+        let comment = |theme: &Theme| theme.syntax().style_for_name("comment").unwrap();
+        assert_eq!(theme.colors().editor_background, color("#111111"));
+        assert_eq!(theme.accents().color_for_index(0), color("#ABCDEF"));
+        assert_eq!(comment(&theme).color, Some(color("#CCCCCC")));
+        assert_eq!(comment(&theme).font_style, Some(FontStyle::Italic));
+        assert_eq!(comment(&base).color, Some(color("#8290A8")));
+        assert_eq!(base.colors().editor_background, color("#09090B"));
+        assert_eq!(theme.players().local(), base.players().local());
+    }
+
     fn theme_with_colors(colors: ::settings::ThemeColorsContent) -> Theme {
         crate::refine_theme(&crate::ThemeContent {
             name: "Test".into(),

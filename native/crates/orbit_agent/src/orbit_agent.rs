@@ -1,9 +1,11 @@
 pub mod checkpoint;
 pub mod context;
+pub mod control_center;
 pub mod domain;
 pub mod failure;
 pub mod gateway;
 pub mod journal;
+pub mod onboarding;
 pub mod providers;
 pub mod recovery;
 pub mod review;
@@ -24,6 +26,7 @@ pub use context::{
     ContextRequirement, ContextSelection, ContextSession, ContextTokenUsage, ContextTrust,
     OptimizedContext, TokenCount,
 };
+pub use control_center::{ControlCenterError, ControlCenterLaunch, ControlCenterServer};
 pub use domain::{
     DomainCoordinator, DomainError, DomainRecoveryDecision, NetworkAttemptId, RecoveryBinding,
 };
@@ -49,7 +52,8 @@ pub use review::{
 };
 pub use runtime::{
     AgentMode, AgentSessionDriver, AgentSessionId, AgentSessionReadModel, AgentTurnId,
-    RuntimeCommand, RuntimeCommandResult, RuntimeError, RuntimeEvent, RuntimeReadModel,
+    AgentTurnReadModel, RuntimeCommand, RuntimeCommandResult, RuntimeError, RuntimeEvent,
+    RuntimeReadModel,
 };
 pub use skills_mcp::{
     McpCallOutcome, McpCallReceipt, McpRegistry, McpRegistryError, McpServerConfig,

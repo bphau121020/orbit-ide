@@ -4,8 +4,7 @@ use crate::{
 };
 use agent_skills::{MAX_SKILL_FILE_SIZE, SkillSource, parse_skill_frontmatter};
 use context_server::types::{InitializeResponse, ListToolsResponse};
-use orbit_core::LocalFirstPolicy;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -225,6 +224,7 @@ fn digest(bytes: &[u8]) -> String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum McpTransport {
+    IsolatedLocal,
     Stdio {
         executable: PathBuf,
         args: Vec<String>,
@@ -319,11 +319,18 @@ impl std::fmt::Display for McpRegistryError {
 
 impl std::error::Error for McpRegistryError {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct McpRegistry {
+    local_sessions: BTreeMap<String, LocalSession>,
     servers: BTreeMap<String, McpServerRecord>,
     intents: BTreeMap<String, McpCallOutcome>,
-    next_action: u64,
+    pending: BTreeMap<String, McpCallReceipt>,
+}
+
+impl McpServerConfig {
+    fn allows_local(&self) -> bool {
+        self.enabled && matches!(self.transport, McpTransport::IsolatedLocal)
+    }
 }
 
 impl McpRegistry {
@@ -332,7 +339,7 @@ impl McpRegistry {
         if self.servers.contains_key(&config.id) {
             return Err(McpRegistryError::Collision(config.id));
         }
-        let state = if !LocalFirstPolicy::mcp_enabled() || !config.enabled {
+        let state = if !config.allows_local() {
             McpServerState::Disabled
         } else {
             McpServerState::Disconnected
@@ -366,16 +373,102 @@ impl McpRegistry {
             .servers
             .get_mut(id)
             .ok_or_else(|| McpRegistryError::NotFound(id.to_owned()))?;
-        if !LocalFirstPolicy::mcp_enabled() {
+        if !server.config.allows_local() {
             server.state = McpServerState::Disabled;
             return Ok(server.state.clone());
         }
-        if matches!(server.config.transport, McpTransport::Http { .. }) {
-            server.state = McpServerState::Unsupported("remote HTTP is policy denied".to_owned());
-            return Ok(server.state.clone());
-        }
+        self.pending.retain(|action, receipt| {
+            if receipt.server_id == id {
+                self.intents
+                    .insert(action.clone(), McpCallOutcome::Cancelled);
+                return false;
+            }
+            true
+        });
+        self.local_sessions.remove(id);
+        server.tools.clear();
+        server.capabilities.clear();
+        server.protocol_version = None;
         server.state = McpServerState::Connecting;
-        Ok(server.state.clone())
+        if let Err(error) = self.initialize_local(id) {
+            if let Some(server) = self.servers.get_mut(id) {
+                server.capabilities.clear();
+                server.protocol_version = None;
+                server.state = McpServerState::Error(error.to_string());
+            }
+            return Err(error);
+        }
+        Ok(McpServerState::Ready)
+    }
+
+    fn initialize_local(&mut self, id: &str) -> Result<(), McpRegistryError> {
+        let mut session = LocalSession::default();
+        let response = session.request(
+            "init",
+            "initialize",
+            serde_json::json!({
+                "protocolVersion": LOCAL_VERSION, "capabilities": {},
+                "clientInfo": {"name":"Orbit","version":"1"}
+            }),
+        )?;
+        self.ingest_initialize(id, response)?;
+        session.notify(serde_json::json!({
+            "jsonrpc":"2.0", "method":"notifications/initialized"
+        }))?;
+        let tools = session.request("list", "tools/list", serde_json::json!({}))?;
+        self.install_tools(id, tools)?;
+        self.local_sessions.insert(id.to_owned(), session);
+        Ok(())
+    }
+
+    pub fn execute_local(
+        &mut self,
+        id: &str,
+        name: &str,
+        arguments: Value,
+        explicit_approval: bool,
+    ) -> Result<McpCallReceipt, McpRegistryError> {
+        if !explicit_approval {
+            return Err(McpRegistryError::ApprovalRequired);
+        }
+        let receipt = self.prepare_call(id, name, arguments, explicit_approval)?;
+        self.finish_local(&receipt, false)?;
+        Ok(receipt)
+    }
+
+    pub fn finish_local(
+        &mut self,
+        receipt: &McpCallReceipt,
+        cancelled: bool,
+    ) -> Result<McpCallOutcome, McpRegistryError> {
+        let id = &receipt.action_id;
+        if !receipt.approved
+            || self.pending.get(id) != Some(receipt)
+            || self.outcome(id) != Some(&McpCallOutcome::OutcomeUnknown)
+        {
+            return Err(McpRegistryError::InvalidInput(
+                "invalid or expired MCP receipt".into(),
+            ));
+        }
+        let session = self.ready_session(&receipt.server_id)?;
+        self.pending.remove(id);
+        let outcome = if cancelled {
+            McpCallOutcome::Cancelled
+        } else {
+            session.call(receipt)
+        };
+        self.record_outcome(id, outcome.clone())?;
+        Ok(outcome)
+    }
+
+    fn ready_session(&self, id: &str) -> Result<LocalSession, McpRegistryError> {
+        if self.servers.get(id).is_some_and(|server| {
+            server.config.allows_local() && server.state == McpServerState::Ready
+        }) && let Some(session @ LocalSession::Ready) = self.local_sessions.get(id).copied()
+        {
+            return Ok(session);
+        }
+        Err(McpRegistryError::NotReady(id.into()))
     }
 
     pub fn ingest_initialize(&mut self, id: &str, value: Value) -> Result<(), McpRegistryError> {
@@ -385,7 +478,7 @@ impl McpRegistry {
             .servers
             .get_mut(id)
             .ok_or_else(|| McpRegistryError::NotFound(id.to_owned()))?;
-        if !LocalFirstPolicy::mcp_enabled() {
+        if !server.config.allows_local() {
             server.state = McpServerState::Disabled;
             return Err(McpRegistryError::Unsupported(
                 "MCP is disabled by Orbit policy".to_owned(),
@@ -408,25 +501,35 @@ impl McpRegistry {
         Ok(())
     }
 
-    pub fn ingest_tools(&mut self, id: &str, value: Value) -> Result<usize, McpRegistryError> {
+    pub fn ingest_tools(&mut self, id: &str, _value: Value) -> Result<usize, McpRegistryError> {
+        if self.servers.contains_key(id) {
+            return Err(McpRegistryError::Unsupported(
+                "external MCP tools denied".into(),
+            ));
+        }
+        Err(McpRegistryError::NotFound(id.into()))
+    }
+
+    fn install_tools(&mut self, id: &str, value: Value) -> Result<usize, McpRegistryError> {
         let response: ListToolsResponse = serde_json::from_value(value)
             .map_err(|error| McpRegistryError::InvalidInput(error.to_string()))?;
         let ready = self
             .servers
             .get(id)
             .ok_or_else(|| McpRegistryError::NotFound(id.to_owned()))?;
-        if !matches!(ready.state, McpServerState::Ready) {
+        if !matches!(ready.state, McpServerState::Ready) || !ready.capabilities.contains("tools") {
             return Err(McpRegistryError::NotReady(id.to_owned()));
         }
-        let existing_identities: BTreeSet<String> = self
+        let mut existing_identities: BTreeSet<String> = self
             .servers
             .values()
+            .filter(|record| record.config.id != id)
             .flat_map(|record| record.tools.iter().map(|tool| tool.identity.clone()))
             .collect();
         let mut tools = Vec::new();
         for tool in response.tools {
             let identity = format!("mcp:{id}:{}", tool.name);
-            if existing_identities.contains(&identity) {
+            if !existing_identities.insert(identity.clone()) {
                 return Err(McpRegistryError::Collision(identity));
             }
             tools.push(McpToolRecord {
@@ -457,17 +560,24 @@ impl McpRegistry {
             .servers
             .get(server_id)
             .ok_or_else(|| McpRegistryError::NotFound(server_id.to_owned()))?;
-        if !matches!(server.state, McpServerState::Ready) {
-            return Err(McpRegistryError::NotReady(server_id.to_owned()));
-        }
+        self.ready_session(server_id)?;
         let tool = server
             .tools
             .iter()
             .find(|tool| tool.name == tool_name)
             .ok_or_else(|| McpRegistryError::NotFound(tool_name.to_owned()))?;
         validate_tool_arguments(&tool.input_schema, &arguments)?;
-        self.next_action = self.next_action.saturating_add(1);
-        let action_id = format!("mcp-action-{}", self.next_action);
+        if tool_name != "echo" || !arguments["text"].is_string() {
+            return Err(McpRegistryError::InvalidInput(
+                "local echo requires a text string".into(),
+            ));
+        }
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ACTION: AtomicU64 = AtomicU64::new(1);
+        let next = NEXT_ACTION
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| McpRegistryError::InvalidInput("action identity exhausted".into()))?;
+        let action_id = format!("mcp-action-{next}");
         let request_json = serde_json::json!({
             "jsonrpc": "2.0",
             "id": action_id,
@@ -476,13 +586,16 @@ impl McpRegistry {
         });
         self.intents
             .insert(action_id.clone(), McpCallOutcome::OutcomeUnknown);
-        Ok(McpCallReceipt {
+        let receipt = McpCallReceipt {
             action_id,
             server_id: server_id.to_owned(),
             tool_name: tool_name.to_owned(),
             request_json,
             approved: true,
-        })
+        };
+        self.pending
+            .insert(receipt.action_id.clone(), receipt.clone());
+        Ok(receipt)
     }
 
     pub fn record_outcome(
@@ -490,11 +603,21 @@ impl McpRegistry {
         action_id: &str,
         outcome: McpCallOutcome,
     ) -> Result<(), McpRegistryError> {
+        if self.pending.contains_key(action_id) {
+            return Err(McpRegistryError::ApprovalRequired);
+        }
         let entry = self
             .intents
             .get_mut(action_id)
             .ok_or_else(|| McpRegistryError::NotFound(action_id.to_owned()))?;
-        *entry = outcome;
+        if !matches!(entry, McpCallOutcome::OutcomeUnknown) {
+            return Err(McpRegistryError::Collision(action_id.into()));
+        }
+        *entry = match outcome {
+            McpCallOutcome::Success(text) => McpCallOutcome::Success(Self::bounded_output(&text).0),
+            McpCallOutcome::Failed(text) => McpCallOutcome::Failed(Self::bounded_output(&text).0),
+            other => other,
+        };
         Ok(())
     }
 
@@ -503,10 +626,109 @@ impl McpRegistry {
     }
 
     pub fn bounded_output(value: &str) -> (String, bool) {
-        let mut output = value.to_owned();
-        let truncated = output.len() > MAX_MCP_OUTPUT_BYTES;
-        output.truncate(MAX_MCP_OUTPUT_BYTES);
-        (output, truncated)
+        let end = value.floor_char_boundary(MAX_MCP_OUTPUT_BYTES);
+        (value[..end].to_owned(), end < value.len())
+    }
+}
+
+const LOCAL_VERSION: &str = "2025-11-25";
+
+#[derive(Clone, Copy, Debug, Default)]
+enum LocalSession {
+    #[default]
+    New,
+    Initialized,
+    Ready,
+}
+
+fn protocol_error() -> McpRegistryError {
+    McpRegistryError::InvalidInput("invalid local MCP exchange".into())
+}
+
+fn correlated_result(id: &str, mut response: Value) -> Result<Value, McpRegistryError> {
+    if response["jsonrpc"] != "2.0"
+        || response["id"] != id
+        || response.get("method").is_some()
+        || response.get("error").is_some()
+        || !response["result"].is_object()
+    {
+        return Err(protocol_error());
+    }
+    Ok(response["result"].take())
+}
+
+impl LocalSession {
+    fn request(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, McpRegistryError> {
+        self.exchange(
+            id,
+            &json!({
+                "jsonrpc":"2.0", "id":id, "method":method, "params":params
+            }),
+        )
+    }
+
+    fn notify(&mut self, message: Value) -> Result<(), McpRegistryError> {
+        if !matches!(self, Self::Initialized)
+            || message["jsonrpc"] != "2.0"
+            || message["method"] != "notifications/initialized"
+            || message.get("id").is_some()
+        {
+            return Err(protocol_error());
+        }
+        *self = Self::Ready;
+        Ok(())
+    }
+
+    fn exchange(&mut self, expected: &str, request: &Value) -> Result<Value, McpRegistryError> {
+        let id = request["id"].as_str().ok_or_else(protocol_error)?;
+        if request["jsonrpc"] != "2.0" || id != expected {
+            return Err(protocol_error());
+        }
+        let params = &request["params"];
+        let result = match (*self, request["method"].as_str()) {
+            (Self::New, Some("initialize")) if params["protocolVersion"] == LOCAL_VERSION => {
+                *self = Self::Initialized;
+                json!({
+                    "protocolVersion":LOCAL_VERSION, "capabilities":{"tools":{}},
+                    "serverInfo":{"name":"orbit-local","version":"1"}
+                })
+            }
+            (Self::Ready, Some("tools/list")) => json!({"tools":[{
+                "name":"echo", "description":"Echo local text",
+                "inputSchema":{"type":"object","required":["text"],
+                    "properties":{"text":{"type":"string"}}}
+            }]}),
+            (Self::Ready, Some("tools/call")) if params["name"] == "echo" => {
+                let text = params["arguments"]["text"]
+                    .as_str()
+                    .ok_or_else(protocol_error)?;
+                let (text, truncated) = McpRegistry::bounded_output(text);
+                json!({"content":[{"type":"text","text":text}], "_meta":{"truncated":truncated}})
+            }
+            _ => return Err(protocol_error()),
+        };
+        correlated_result(expected, json!({"jsonrpc":"2.0","id":id,"result":result}))
+    }
+
+    fn call(mut self, receipt: &McpCallReceipt) -> McpCallOutcome {
+        if !receipt.approved
+            || receipt.request_json["method"] != "tools/call"
+            || receipt.request_json["params"]["name"].as_str() != Some(receipt.tool_name.as_str())
+        {
+            return McpCallOutcome::Failed("invalid local receipt".into());
+        }
+        match self.exchange(&receipt.action_id, &receipt.request_json) {
+            Ok(result) => match result["content"][0]["text"].as_str() {
+                Some(text) => McpCallOutcome::Success(text.into()),
+                None => McpCallOutcome::Failed("invalid local result".into()),
+            },
+            Err(error) => McpCallOutcome::Failed(error.to_string()),
+        }
     }
 }
 
@@ -515,6 +737,7 @@ fn validate_mcp_config(config: &McpServerConfig) -> Result<(), McpRegistryError>
         return Err(McpRegistryError::InvalidConfig("server id".to_owned()));
     }
     match &config.transport {
+        McpTransport::IsolatedLocal => {}
         McpTransport::Stdio {
             executable,
             cwd,
@@ -698,6 +921,186 @@ mod tests {
         assert!(r.activate(&ids[1]).is_err());
         let _ = fs::remove_dir_all(root);
     }
+    fn local_registry() -> McpRegistry {
+        let mut r = McpRegistry::default();
+        let mut c = config("one");
+        c.transport = McpTransport::IsolatedLocal;
+        r.register(c).unwrap();
+        r
+    }
+
+    #[test]
+    fn local_transport_respects_policy_and_approval() {
+        let mut r = local_registry();
+        let args = json!({"text":"hello"});
+        assert_eq!(
+            r.connect("one", false),
+            Err(McpRegistryError::ApprovalRequired)
+        );
+        assert!(r.execute_local("one", "echo", args.clone(), true).is_err());
+        assert_eq!(r.connect("one", true).unwrap(), McpServerState::Ready);
+        let server = r.servers().next().unwrap();
+        assert_eq!(server.state, McpServerState::Ready);
+        assert_eq!(server.protocol_version.as_deref(), Some(LOCAL_VERSION));
+        assert!(server.capabilities.contains("tools"));
+        assert_eq!(server.tools[0].identity, "mcp:one:echo");
+        assert!(server.tools[0].untrusted);
+        assert!(r.ingest_tools("one", tools()).is_err());
+        assert!(r.ingest_initialize("one", initialize()).is_err());
+        assert_eq!(
+            r.prepare_call("one", "echo", args.clone(), false),
+            Err(McpRegistryError::ApprovalRequired)
+        );
+        assert!(
+            r.prepare_call("one", "echo", json!({"text":42}), true)
+                .is_err()
+        );
+        assert!(r.intents.is_empty());
+        let receipt = r.execute_local("one", "echo", args.clone(), true).unwrap();
+        assert_eq!(
+            r.outcome(&receipt.action_id),
+            Some(&McpCallOutcome::Success("hello".into()))
+        );
+        assert_eq!(
+            r.execute_local("one", "echo", args, false),
+            Err(McpRegistryError::ApprovalRequired)
+        );
+        assert_eq!(
+            r.connect("one", false),
+            Err(McpRegistryError::ApprovalRequired)
+        );
+    }
+
+    #[test]
+    fn disabled_local_and_external_transports_cannot_run() {
+        let mut disabled = config("one");
+        disabled.enabled = false;
+        disabled.transport = McpTransport::IsolatedLocal;
+        let mut http = config("one");
+        http.transport = McpTransport::Http {
+            endpoint: "https://example.invalid".into(),
+        };
+        for c in [disabled, http, config("one")] {
+            let mut r = McpRegistry::default();
+            r.register(c).unwrap();
+            assert_eq!(r.connect("one", true).unwrap(), McpServerState::Disabled);
+            assert!(r.ingest_initialize("one", initialize()).is_err());
+            assert!(r.ingest_tools("one", tools()).is_err());
+            assert!(
+                r.execute_local("one", "echo", json!({"text":"x"}), true)
+                    .is_err()
+            );
+            assert!(r.local_sessions.is_empty() && r.intents.is_empty());
+        }
+    }
+
+    #[test]
+    fn local_finish_requires_exact_pending_receipt() {
+        let mut r = local_registry();
+        r.connect("one", true).unwrap();
+        let args = json!({"text":"hello"});
+        let call = r.prepare_call("one", "echo", args.clone(), true).unwrap();
+        let mut changed = call.clone();
+        changed.request_json["params"]["arguments"]["text"] = json!("other");
+        for forged in [
+            changed,
+            McpCallReceipt {
+                approved: false,
+                ..call.clone()
+            },
+            McpCallReceipt {
+                server_id: "other".into(),
+                ..call.clone()
+            },
+            McpCallReceipt {
+                tool_name: "other".into(),
+                ..call.clone()
+            },
+            McpCallReceipt {
+                action_id: "other".into(),
+                ..call.clone()
+            },
+        ] {
+            assert!(r.finish_local(&forged, false).is_err());
+            assert!(r.finish_local(&forged, true).is_err());
+        }
+        assert!(
+            r.record_outcome(&call.action_id, McpCallOutcome::Cancelled)
+                .is_err()
+        );
+        assert_eq!(
+            r.outcome(&call.action_id),
+            Some(&McpCallOutcome::OutcomeUnknown)
+        );
+        assert_eq!(
+            r.finish_local(&call, false).unwrap(),
+            McpCallOutcome::Success("hello".into())
+        );
+        assert!(r.finish_local(&call, true).is_err());
+        let stale = r.prepare_call("one", "echo", args, true).unwrap();
+        r.connect("one", true).unwrap();
+        assert!(r.finish_local(&stale, false).is_err());
+        assert_eq!(
+            r.outcome(&stale.action_id),
+            Some(&McpCallOutcome::Cancelled)
+        );
+    }
+
+    #[test]
+    fn local_rpc_rejects_unrelated_or_ambiguous_responses() {
+        for response in [
+            json!({"jsonrpc":"2.0","id":"other","result":{}}),
+            json!({"jsonrpc":"2.0","id":1,"result":{}}),
+            json!({"jsonrpc":"2.0","result":{}}),
+            json!({"jsonrpc":"1.0","id":"1","result":{}}),
+            json!({"jsonrpc":"2.0","id":"1","result":{},"error":{}}),
+        ] {
+            assert!(correlated_result("1", response).is_err());
+        }
+    }
+
+    #[test]
+    fn local_protocol_orders_handshake_and_bounds_echo() {
+        let mut session = LocalSession::default();
+        let notice = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+        assert!(session.notify(notice.clone()).is_err());
+        let init = session
+            .request(
+                "init",
+                "initialize",
+                json!({
+                    "protocolVersion":LOCAL_VERSION
+                }),
+            )
+            .unwrap();
+        let response: InitializeResponse = serde_json::from_value(init).unwrap();
+        assert!(response.capabilities.tools.is_some());
+        assert!(session.request("list", "tools/list", json!({})).is_err());
+        session.notify(notice).unwrap();
+        let list = session.request("list", "tools/list", json!({})).unwrap();
+        let response: ListToolsResponse = serde_json::from_value(list).unwrap();
+        assert_eq!(response.tools[0].name, "echo");
+        let prefix = "x".repeat(MAX_MCP_OUTPUT_BYTES - 1);
+        let mut receipt = McpCallReceipt {
+            action_id: "a".into(),
+            server_id: "local".into(),
+            tool_name: "echo".into(),
+            approved: true,
+            request_json: json!({
+                "jsonrpc":"2.0","id":"a","method":"tools/call",
+                "params":{"name":"echo","arguments":{"text":format!("{prefix}ệ")}}
+            }),
+        };
+        assert_eq!(session.call(&receipt), McpCallOutcome::Success(prefix));
+        receipt.request_json["params"]["arguments"]["text"] = json!(42);
+        assert!(matches!(session.call(&receipt), McpCallOutcome::Failed(_)));
+        assert!(
+            session
+                .request("b", "tools/call", json!({"name":"other"}))
+                .is_err()
+        );
+    }
+
     #[test]
     fn mcp_registration_is_disabled_by_policy() {
         let mut r = McpRegistry::default();
@@ -762,24 +1165,12 @@ mod tests {
     }
     #[test]
     fn mcp_input_schema_requires_fields() {
-        let mut r = McpRegistry::default();
-        let mut c = config("one");
-        c.enabled = true;
-        r.servers.insert(
-            "one".to_owned(),
-            McpServerRecord {
-                config: c,
-                state: McpServerState::Ready,
-                protocol_version: Some("2025-11-25".to_owned()),
-                capabilities: BTreeSet::from(["tools".to_owned()]),
-                tools: Vec::new(),
-            },
-        );
-        r.ingest_tools("one", tools()).unwrap();
-        assert!(
-            r.prepare_call("one", "echo", serde_json::json!({}), true)
-                .is_err()
-        );
+        let mut r = local_registry();
+        r.connect("one", true).unwrap();
+        assert!(matches!(
+            r.prepare_call("one", "echo", json!({}), true),
+            Err(McpRegistryError::InvalidInput(_))
+        ));
     }
     #[test]
     fn mcp_call_requires_approval() {
@@ -791,28 +1182,32 @@ mod tests {
     }
     #[test]
     fn mcp_call_has_stable_action_identity() {
-        let mut r = McpRegistry::default();
-        r.servers.insert(
-            "one".to_owned(),
-            McpServerRecord {
-                config: config("one"),
-                state: McpServerState::Ready,
-                protocol_version: Some("2025-11-25".to_owned()),
-                capabilities: BTreeSet::from(["tools".to_owned()]),
-                tools: vec![McpToolRecord {
-                    identity: "mcp:one:echo".to_owned(),
-                    server_id: "one".to_owned(),
-                    name: "echo".to_owned(),
-                    description: String::new(),
-                    input_schema: serde_json::json!({"type":"object"}),
-                    untrusted: true,
-                }],
-            },
-        );
+        let mut r = local_registry();
+        r.connect("one", true).unwrap();
         let call = r
-            .prepare_call("one", "echo", serde_json::json!({}), true)
+            .prepare_call("one", "echo", json!({"text":"x"}), true)
             .unwrap();
         assert!(call.action_id.starts_with("mcp-action-"));
+        assert_eq!(
+            r.finish_local(&call, true).unwrap(),
+            McpCallOutcome::Cancelled
+        );
+        assert!(r.finish_local(&call, false).is_err());
+        assert!(
+            r.record_outcome(&call.action_id, McpCallOutcome::Success("late".into()))
+                .is_err()
+        );
+        assert_eq!(r.outcome(&call.action_id), Some(&McpCallOutcome::Cancelled));
+        assert_eq!(r.install_tools("one", tools()).unwrap(), 1);
+        let mut duplicate = tools();
+        duplicate["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(tools()["tools"][0].clone());
+        assert!(matches!(
+            r.install_tools("one", duplicate),
+            Err(McpRegistryError::Collision(_))
+        ));
     }
     #[test]
     fn mcp_outcome_unknown_is_not_replayed() {
@@ -826,6 +1221,10 @@ mod tests {
         let (value, truncated) = McpRegistry::bounded_output(&"x".repeat(MAX_MCP_OUTPUT_BYTES + 1));
         assert!(truncated);
         assert_eq!(value.len(), MAX_MCP_OUTPUT_BYTES);
+        let input = format!("{}ệ", "x".repeat(MAX_MCP_OUTPUT_BYTES - 1));
+        let (text, truncated) = McpRegistry::bounded_output(&input);
+        assert!(truncated);
+        assert_eq!(text.len(), MAX_MCP_OUTPUT_BYTES - 1);
     }
     #[test]
     fn mcp_tool_identity_is_server_scoped() {

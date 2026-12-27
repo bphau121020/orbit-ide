@@ -2081,7 +2081,7 @@ impl Editor {
         let blink_manager = cx.new(|cx| {
             let mut blink_manager = BlinkManager::new(
                 CURSOR_BLINK_INTERVAL,
-                |cx| EditorSettings::get_global(cx).cursor_blink,
+                |cx| EditorSettings::get_global(cx).cursor_blink && !cx.reduce_motion(),
                 cx,
             );
             if is_minimap {

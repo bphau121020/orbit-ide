@@ -569,8 +569,25 @@ impl ContextAssembler {
         Ok(())
     }
 
+    pub(crate) fn file_references(&self) -> Vec<(ContextItemId, String)> {
+        self.items
+            .values()
+            .filter_map(|item| match &item.payload {
+                ContextPayload::FileReference(file) => Some((item.id.clone(), file.path.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn remove(&mut self, id: &ContextItemId) -> bool {
-        self.items.remove(id.as_str()).is_some()
+        let mut matches = self.items.iter().filter(|(_, item)| &item.id == id);
+        let Some((key, _)) = matches.next() else {
+            return false;
+        };
+        if matches.next().is_some() {
+            return false;
+        }
+        self.items.remove(&key.clone()).is_some()
     }
 
     pub fn add_handoff(

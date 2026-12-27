@@ -407,3 +407,117 @@
 - Final development artifact built and launched only as Orbit with a disposable profile. Metadata/hash, startup namespace, responsive window and graceful close verified.
 - Verification: consolidated offline locked regression 169/169, focused management 5/5, fmt/check/Clippy/diff PASS. CLI latency measured from the correct CLI artifact: help 55.42 ms, status 184.29 ms, ask 125.81 ms. No release/package/signing action.
 
+## 2026-12-18 — NATIVE-REVIEW-CLOSURE-001 FINAL ACCEPTANCE
+
+- Confirmed GPUI click-dispatch root cause: the test path needed mouse-move before mouse-up/click for Button hitbox capture; production review Button handlers were not replaced or bypassed.
+- Updated `orbit_agent::undo_change` to persist successful Undo as `Rejected`; the existing deterministic fixture now verifies event-driven Open/Prev/Next/Undo/Reject-conflict/Accept, duplicate protection, disk preservation and restart state.
+- T08 and T15 pass in the scoped fixture. T09 remains open because the production dirty-buffer guard is source/backend verified, but a review-pane end-to-end unsaved-buffer interaction was not safely automated. T03/T06 remain partial as documented.
+- Verification: consolidated pinned offline regression `169/169`, native fixture `1/1`, affected check, fmt, Clippy `-D warnings`, diff-check and debug build PASS. Artifact hash: `14d13cc45f8e4e1c1ec586602206be4f359618ad778d85c6fa5b77be663140ba`.
+- Disposable executable startup reached Restricted Mode and closed gracefully; no review records were fabricated, no release/package/signing, commit or push was performed. Classification remains `NATIVE_REVIEW_PARTIAL`.
+
+## 2026-12-18 — NATIVE-REVIEW-CLOSURE-001 REMAINING GATES
+
+- T09 is stopped at the approved owner-assistance gate: the production dirty-buffer guard is present, but no genuine fixture profile can be connected to the running executable without fabricating durable records or adding another harness.
+- T03 management navigation and T06 clean native Reject remain unstarted by dependency. Existing startup-only disposable profile is explicitly not review evidence.
+- Recorded the exact disposable launch command and owner click/restart checklist in `docs/STATUS.md`; no source, dependency, Windows configuration, release, commit or push action was added.
+
+## 2026-12-18 — NATIVE-REVIEW-CLOSURE-001 ACCEPTANCE BLOCKER RESOLUTION
+
+- Investigated T09 using the actual project `Buffer::edit`/`Buffer::is_dirty` path, `NativeBufferBridge`, `AgentPanel::execute_native_buffer_operation`, the existing `AgentRuntimeWorker` fixture and the production Undo Button event path.
+- The minimal bridge experiment compiled but the focused GPUI test hung at `running 1 test` before any result; it was stopped at the bounded wait and reverted. This is a confirmed fixture GPUI bridge/scheduler deadlock, not evidence for T09 PASS.
+- T03 and T06 remain dependency-gated on T09. Existing `169/169` regression and native fixture `1/1` evidence are reused; classification remains `NATIVE_REVIEW_PARTIAL` and no executable Review Changes evidence is claimed.
+
+## 2026-12-19 — CONTINUOUS PRODUCT DEVELOPMENT HANDOFF — T03/T06
+
+- Owner-approved Option B allowed T03 and T06 to proceed independently; T09 and running-executable Review remain deferred pre-release blockers.
+- The existing GPUI fixture now verifies management-level changed-file navigation through the Review page and a clean native Reject through mouse-move plus click, including buffer/disk restoration, durable disposition, attribution and duplicate-action safety.
+- `agent_diff::tests::test_native_review_uses_deterministic_agent_worker_fixture`: `1 passed, 0 failed` with 617 filtered. A scoped successful review outcome reloads the open project buffer; conflict/failed outcomes do not reload it. No executable, release, commit or push action was performed.
+
+## 2026-12-19 — AGENT-CONVERSATION-STREAMING-CLOSURE-001 CHECKPOINT
+
+- Registered the canonical task identifier because no existing repository identifier was found. Orbit runtime/backend remains reusable and shared; native AgentPanel conversation remains on the inherited ACP `ConversationView` path rather than Orbit runtime events.
+- New backend evidence: runtime `17/17` and worker `8/8` PASS for sessions, modes, stream lifecycle, stale/duplicate handling, cancellation, restart and unresolved shutdown. The native persistence UI test exceeded the bounded 60-second limit and was stopped; no timeout or skip was added.
+- Conversation classification is `AGENT_CONVERSATION_STREAMING_PARTIAL`; C01–C20 native acceptance is not claimed. No live provider/MCP, executable, release, commit or push action was performed.
+
+## 2026-12-19 — FINAL VERIFICATION CHECKPOINT
+
+- Removed two redundant selector conversions found by targeted Clippy; `fmt --check`, locked offline `cargo check` for `orbit_agent`/`agent_ui`/`zed --bin orbit`, targeted Clippy `-D warnings`, and `git diff --check` all exit 0.
+- Cargo.lock remains unchanged at SHA-256 `7799d7105ae84346d94308a3a34c8c78c85af7c017f643b0dd84a3bb7a674a40`; generated Rust metadata was restored and is not included in the checkpoint.
+- No new runtime, executable, provider/MCP, release, commit or push claim; T09 and the Orbit conversation UI bridge remain open debt.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M02 CHECKPOINT
+
+- Added the first native Orbit conversation bridge inside `AgentPanel`, reusing `MessageEditor` and the existing runtime worker. It supports durable session list/new/select, prompt draft/send, stop request, mode-bar commands and runtime transcript/status refresh.
+- Extended `AgentSessionReadModel` with durable turn prompt/response entries so restored sessions can render history without duplicating persistence.
+- Verification: runtime `17/17`, worker `8/8`, focused management `5/5`, locked offline check, targeted Clippy `-D warnings`, fmt and diff-check PASS. Native executable/release/live provider/MCP acceptance was not claimed.
+- M02 remains `AGENT_CONVERSATION_STREAMING_PARTIAL`; context attachment, model selection, approval/tool timeline and provider-backed native stream acceptance remain open.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M03 CHECKPOINT
+
+- Reused the existing typed command/permission boundary and verified the full `orbit_agent` library at `60/60`; no unrestricted command or OS-sandbox claim was introduced.
+- Built `orbit_cli` in an isolated temporary target to avoid the shared `orbit.exe` name collision. Build, CLI help, disposable status and disposable ask all exited `0`; ask emitted session/turn events.
+- M03 remains partial because the complete interactive CLI lifecycle and cross-owner recovery matrix were not run. Temporary CLI target/profile were removed; native IDE artifact and normal profile were untouched.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT M04/M05 CHECKPOINT
+
+- Deterministic Skills/MCP suite `23/23` passed, including explicit approval, schema validation, bounded output, identity isolation, unknown-outcome protection and local-first policy rejection.
+- Deterministic provider suite `7/7` passed for approved adapter fixtures, streaming/cancellation, endpoint policy, error classification and credential redaction. Live provider/MCP operations were not run.
+- No external destination, credential, paid service or network side effect was used; release status remains blocked by mandatory native acceptance debt.
+
+## 2026-12-19 — T09 DIRTY-BUFFER CLOSURE
+
+- Added a fail-closed dirty `MultiBuffer` guard to the production Orbit review pane before Reject/Undo runtime dispatch.
+- Extended the existing deterministic GPUI fixture with an actual unsaved native edit and actual Reject Button event. It verifies no durable disposition change, preserved user buffer/disk content, then clean Reject after reload. Fixture `1/1` passed.
+- T09 is closed for scoped GPUI acceptance; running-executable Native Review remains mandatory pre-release debt. No bridge/scheduler workaround, bypass or fabricated record was introduced.
+- Consolidated Orbit regression after the guard passed `169/169`; no Cargo.lock or dependency change.
+
+## 2026-12-19 — ORBIT-FINAL-SPRINT NATIVE DEBUG BUILD CHECKPOINT
+
+- Re-ran the pinned native build from `native/` so Cargo loaded `native/.cargo/config.toml`: offline/locked Rust 1.100.0 MSVC, `-j 1`, `zed --bin orbit`, exit `0` in `2m46s`.
+- Confirmed the prior linker failure was invocation-context drift: root-directory execution omitted the native config and mixed Rust `/MD` with pinned WebRTC `/MT`; no source, dependency or Spectre bypass was introduced.
+- Verified debug artifact `orbit.exe` (`480,234,496` bytes, SHA-256 `f64843eb0d6358b27dcb2306ce11e20cbf1e9f00b2398ec972a1665d85cf89f5`), x64 Windows CUI, version `1.31.0+dev.d866d0e2a42f590d979d00b1e7efac9bb5cf0310`; `conpty.dll` and `OpenConsole.exe` present.
+- No executable launch, release build, packaging, commit or push was performed; mandatory native Review and release gates remain open.
+
+## ORBIT-FINAL-SPRINT — Resume M02/M03
+
+- Fixed context removal by public ID with ambiguous IDs rejected. Added session file reference controls, preferred routing, transcript scrolling and explicit model availability. Extended CLI history, inspection and cancellation.
+
+- Added schema v4 session reference persistence, model restoration, scoped cancellation and explicit turn dispatch. Corrected queued task payload attribution, rejected noncanonical provider destinations and suppressed duplicate stream text events. CLI now recovers from interactive command errors and reuses the current worker for skills and MCP.
+
+## 2026-12-20 — Final integration
+- Scoped Windows runtime ownership by SQLite file identity, moved IDE startup errors to the fallible panel loader, added session selection and streaming to CLI, and connected explicitly scoped Review approvals. Preserve layout in redacted content and check original revisions before Undo.
+
+
+## 2026-12-26 — Final integration
+- Keep review reversals in history as accepted user actions. Validate provider registrations before starting workers. Require approval for isolated in-memory MCP calls and persist outcomes without payloads. Match panel focus to the visible conversation.
+
+## 2026-12-26 — Orbit product identity correction
+
+- Clamped restored native window bounds to the monitor work area while preserving explicit fullscreen behavior.
+- Removed visible upstream account, hosted-AI, edit-prediction and help surfaces from the Orbit shell where local-first policy disables them. Verified the current debug executable with the disposable Review workspace and provider management view.
+- Visual acceptance remains on hold pending owner approval for the next native Orbit workspace-shell tasks. No release, commit or push.
+
+## 2026-12-26 - Visual-first native preview
+
+- Captured disposable native baseline screenshots for the current shell and management surfaces under `artifacts/visual-qa/native-2026-12-26`.
+- Added a scoped Orbit Agent Workspace header, real mode controls, compact model selection, removable context chips and an elevated composer surface using the existing runtime and editor components.
+- Current agent_ui regression passed `618/618`, debug build and targeted Clippy passed. After screenshots were blocked because the Computer Use session was stopped by physical Escape. Visual acceptance remains pending and release stays HOLD.
+
+## 2026-12-26 - Orbit Control Center deterministic integration
+
+- Added a loopback-only Control Center server backed by the shared Orbit runtime read model. It uses one-time native login, HttpOnly SameSite session, CSRF validation, exact Host/Origin checks, bounded requests and restrictive security headers.
+- Added the native Control Center browser entry point and a responsive local dashboard for provider/model state, search, verified-free filtering, routing, observatory, Skills/MCP and security status. Unsupported provider actions remain disabled until explicit credential and discovery authorization exists.
+- Verification: Orbit Agent `78/78`, Control Center security subset `3/3`, fmt, check, Clippy and diff-check PASS. Debug artifact rebuilt successfully. Browser screenshots and live provider inference remain unverified, so release remains HOLD.
+
+## 2026-12-26 - Free Claude Code reference correction
+
+- Corrected the reference from the local Claude Code CLI to the public repository `https://github.com/alishahryar1/free-claude-code`, verified at main commit `af6c37014a7f330319cfb4281b352e55a1ac0bfb`.
+- Read-only source review confirmed a Python/FastAPI local proxy and Admin UI with provider/model configuration, discovery, routing/fallback, API transformations and streaming. The repository declares `AGPL-3.0-only`; no source, assets or dependencies were copied into Orbit.
+- Orbit's existing Rust/GPUI Control Center and durable runtime remain valid as an independent local-first implementation. The corrected comparison does not change the current implementation; live provider authorization, native/browser verification and visual acceptance remain open gates.
+
+## 2026-12-26 - ORBIT-CLEANUP-001 source and build hygiene
+
+- Audited Orbit source references, Cargo metadata, direct dependencies, feature/platform boundaries, TODO/FIXME markers, debug output and current artifacts without deleting unverified data.
+- No proven dead code, unreachable path, duplicate runtime registration or unused direct dependency was found. Zed/GPUI foundation, native target directories, Cargo caches, prototype reference and visual-QA evidence were preserved.
+- Inventory recorded 9 visual-QA PNGs (827,673 bytes), 29 prototype files (598,175 bytes), and 22 overlapping live/archive report names requiring owner approval before any consolidation.
+- Verification passed: targeted Orbit Clippy `-D warnings`, workspace format check and `git diff --check`. No performance change was made because no measured cleanup bottleneck was established.
