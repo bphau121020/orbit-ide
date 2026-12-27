@@ -2,7 +2,7 @@
 
 ## Định vị
 
-**Orbit IDE** là IDE cá nhân, local-first, hướng đến sử dụng Rust và kế thừa những khả năng phù hợp của Zed. Sản phẩm không nhằm mục đích thương mại hoặc phát hành công khai.
+**Orbit IDE** là IDE cá nhân, ưu tiên xử lý trên máy, phát triển bằng Rust trên nền Zed và GPUI. Mã nguồn Orbit được công khai theo [GPL-3.0-or-later](../LICENSE). Các thành phần có giấy phép riêng giữ nguyên điều khoản của chúng. Dự án đang phát triển và chưa phát hành bản cài đặt chính thức. Xem [hướng dẫn đóng góp](../CONTRIBUTING.md).
 
 ## Mục tiêu và ưu tiên cốt lõi
 

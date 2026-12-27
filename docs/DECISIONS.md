@@ -1,5 +1,9 @@
 # Orbit IDE — Nhật ký quyết định (Decisions)
 
+## DEC-018 — Công khai mã nguồn Orbit, 2026-12-27
+
+Chủ dự án duyệt đưa nguyên văn [GPL v3](../native/LICENSE-GPL) vào [LICENSE](../LICENSE) ở thư mục gốc. Mã Orbit dùng `GPL-3.0-or-later` theo các manifest hiện có. GPUI và các thành phần có giấy phép riêng giữ nguyên điều khoản và thông tin bản quyền. Quyết định này cập nhật phạm vi mã nguồn đã nêu tại DEC-001, DEC-010, DEC-011 và DEC-013. Các mốc trước đó được giữ làm lịch sử. Việc phát hành binary vẫn chờ nghiệm thu riêng.
+
 ## Các quyết định đã xác nhận (từ đặc tả dự án)
 
 | ID | Hạng mục | Nội dung quyết định | Nguồn |

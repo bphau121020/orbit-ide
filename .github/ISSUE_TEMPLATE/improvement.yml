@@ -1,0 +1,27 @@
+name: Improvement proposal
+description: Discuss a change to an existing workflow before implementing it.
+title: "[Proposal] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a minimal public example. Follow the [security policy](https://github.com/bphau121020/orbit-ide/security/policy) for sensitive findings.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which task is difficult today?
+      description: Describe who is affected, the steps they take and any workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What is the smallest useful change?
+      description: Give one example of the desired behavior and a way to verify it.
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: What must stay unchanged?
+      description: Consider offline use, old profiles, approvals, provider costs and accessibility.

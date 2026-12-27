@@ -1,0 +1,50 @@
+name: Bug report
+description: Report a reproducible problem in Orbit.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. For security or privacy issues, follow the [security policy](https://github.com/bphau121020/orbit-ide/security/policy).
+        Use synthetic examples. Omit keys, one-time codes, local paths and private data.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did this happen?
+      options:
+        - Native editor or workspace
+        - Agent or Review
+        - CLI
+        - Control Center or providers
+        - Session recovery or profile ownership
+        - Skills or MCP
+        - Build, tests or documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Commit, operating system and build
+      description: Include the output of git rev-parse --short HEAD. Add display scaling for layout bugs.
+      placeholder: "Windows 11 x64, debug IDE, 125% scaling, commit …"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can someone reproduce this?
+      description: Start with a fresh profile if possible. Mention any fixture or provider mode.
+      placeholder: |
+        1. Open …
+        2. Change …
+        3. Restart …
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened instead?
+      description: Mention how often it happens and whether it worked in an earlier commit.
+    validations:
+      required: true

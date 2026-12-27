@@ -1,0 +1,41 @@
+name: Orbit core
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orbit-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check license copy and Control Center syntax
+        run: |
+          cmp LICENSE native/LICENSE-GPL
+          node --check native/crates/orbit_agent/src/control_center.js
+          node --check native/crates/orbit_agent/tests/control_center.cjs
+
+      - name: Prepare pinned Rust on the runner
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("native/rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Check policy, routing and task scheduling
+        shell: pwsh
+        run: ./scripts/check-core.ps1

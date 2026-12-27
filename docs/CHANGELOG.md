@@ -521,3 +521,9 @@
 - No proven dead code, unreachable path, duplicate runtime registration or unused direct dependency was found. Zed/GPUI foundation, native target directories, Cargo caches, prototype reference and visual-QA evidence were preserved.
 - Inventory recorded 9 visual-QA PNGs (827,673 bytes), 29 prototype files (598,175 bytes), and 22 overlapping live/archive report names requiring owner approval before any consolidation.
 - Verification passed: targeted Orbit Clippy `-D warnings`, workspace format check and `git diff --check`. No performance change was made because no measured cleanup bottleneck was established.
+
+## 2026-12-27 — Hướng dẫn cộng tác trên GitHub
+
+- Thêm [README tiếng Anh](../README.md), [README tiếng Việt](../README.vi.md), [hướng dẫn đóng góp](../CONTRIBUTING.md), [quy trình bảo mật](../SECURITY.md) và mẫu issue, pull request.
+- Đưa bản sao nguyên văn giấy phép GPL vào thư mục gốc theo DEC-018. Giữ nguyên các giấy phép thành phần.
+- Dùng chung [lệnh kiểm tra phần lõi](../scripts/check-core.ps1) giữa máy phát triển và GitHub Actions. Tách kiểm thử giao diện, lưu phiên và provider thật khỏi phạm vi CI này.
